@@ -1,0 +1,57 @@
+name: lmdb
+description: Track movie bookings by importing ticket screenshots.
+publish_to: 'none'
+version: 0.1.0+1
+
+environment:
+  sdk: '>=3.3.0 <4.0.0'
+  flutter: ">=3.19.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  cupertino_icons: ^1.0.6
+
+  # Image picking (keep reasonably current for iOS PHPicker fixes)
+  image_picker: ^1.1.2
+
+  # File system (CSV export + local images)
+  path: ^1.9.0
+  path_provider: ^2.1.2
+
+  # TMDB HTTP
+  http: ^1.2.1
+
+  # CSV export + sharing
+  csv: ^6.0.0
+  share_plus: ^7.2.2
+
+  # Open external apps / URLs (Letterboxd deep links etc.)
+  url_launcher: ^6.2.5
+
+  # Config / utilities
+  flutter_dotenv: ^5.1.0
+  intl: ^0.19.0
+  supabase_flutter: ^2.12.4
+  flutter_riverpod: ^3.3.1
+  local_auth: ^2.3.0
+  flutter_secure_storage: ^9.2.4
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^3.0.1
+  flutter_launcher_icons: ^0.14.3
+
+flutter_launcher_icons:
+  android: true
+  ios: true
+  image_path: "assets/icon/icon.png"
+  min_sdk_android: 21
+
+flutter:
+  config:
+    enable-swift-package-manager: false
+  uses-material-design: true
+  assets:
+    - .env

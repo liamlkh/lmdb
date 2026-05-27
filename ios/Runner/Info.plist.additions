@@ -1,0 +1,4 @@
+<!--
+  Merged into ios/Runner/Info.plist (NSPhotoLibraryUsageDescription, NSCameraUsageDescription).
+  image_picker requires those keys when accessing the photo library / camera on iOS.
+-->
