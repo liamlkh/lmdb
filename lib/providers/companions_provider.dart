@@ -3,6 +3,8 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../models/companion.dart';
 import '../models/log_companion.dart';
+import '../utils/watched_when.dart';
+import 'logs_provider.dart';
 
 class CompanionsNotifier extends AsyncNotifier<List<Companion>> {
   SupabaseClient get _db => Supabase.instance.client;
@@ -86,6 +88,22 @@ final logCompanionsProvider =
   return rows.map(LogCompanion.fromJson).toList();
 });
 
+/// log_id → companion seat labels for that log (non-empty seats only).
+final companionSeatsByLogProvider =
+    FutureProvider<Map<String, List<String>>>((ref) async {
+  final rows = await Supabase.instance.client
+      .from('log_companions')
+      .select('log_id, seat');
+  final map = <String, List<String>>{};
+  for (final r in rows as List) {
+    final logId = r['log_id'] as String?;
+    final seat = r['seat'] as String?;
+    if (logId == null || seat == null || seat.isEmpty) continue;
+    map.putIfAbsent(logId, () => []).add(seat);
+  }
+  return map;
+});
+
 /// companion_id → number of logs shared with them.
 final companionCountsProvider = FutureProvider<Map<String, int>>((ref) async {
   final rows = await Supabase.instance.client
@@ -97,6 +115,32 @@ final companionCountsProvider = FutureProvider<Map<String, int>>((ref) async {
     counts[id] = (counts[id] ?? 0) + 1;
   }
   return counts;
+});
+
+/// companion_id → most recent watch date among shared logs.
+final companionLastWatchedProvider =
+    FutureProvider<Map<String, DateTime>>((ref) async {
+  final logs = await ref.watch(logsProvider.future);
+  final watchedByLogId = {
+    for (final l in logs)
+      if (l.id != null && l.watchedDate != null)
+        l.id!: combinedWatchedDateTime(l)!,
+  };
+  final rows = await Supabase.instance.client
+      .from('log_companions')
+      .select('log_id, companion_id');
+  final latest = <String, DateTime>{};
+  for (final r in rows as List) {
+    final logId = r['log_id'] as String?;
+    final companionId = r['companion_id'] as String?;
+    final watched = logId != null ? watchedByLogId[logId] : null;
+    if (companionId == null || watched == null) continue;
+    final prev = latest[companionId];
+    if (prev == null || watched.isAfter(prev)) {
+      latest[companionId] = watched;
+    }
+  }
+  return latest;
 });
 
 /// Replaces all log_companions rows for [logId] with [entries].

@@ -34,6 +34,8 @@
 	<string>lmdb needs access to your photos to import booking screenshots.</string>
 	<key>NSFaceIDUsageDescription</key>
 	<string>lmdb uses Face ID to sign you in quickly.</string>
+	<key>GOOGLE_MAPS_API_KEY</key>
+	<string>$(GOOGLE_MAPS_API_KEY)</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

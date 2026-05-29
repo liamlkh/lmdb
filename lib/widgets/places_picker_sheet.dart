@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../services/places_service.dart';
+import '../utils/scroll_insets.dart';
 
 class PlacesPickerSheet extends StatefulWidget {
   const PlacesPickerSheet({super.key, required this.initialQuery});
@@ -116,6 +117,11 @@ class _PlacesPickerSheetState extends State<PlacesPickerSheet> {
                       )
                     : ListView.builder(
                         controller: scrollCtrl,
+                        keyboardDismissBehavior:
+                            ScrollViewKeyboardDismissBehavior.onDrag,
+                        padding: EdgeInsets.only(
+                          bottom: scrollBottomInset(context),
+                        ),
                         itemCount: _results.length,
                         itemBuilder: (_, i) {
                           final r = _results[i];

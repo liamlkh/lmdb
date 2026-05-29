@@ -5,6 +5,9 @@ import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../services/biometric_auth_service.dart';
+import 'companions_provider.dart';
+import 'locations_provider.dart';
+import 'logs_provider.dart';
 
 final biometricAuthServiceProvider = Provider<BiometricAuthService>(
   (ref) => BiometricAuthService(),
@@ -56,11 +59,40 @@ class AuthNotifier extends AsyncNotifier<void> {
     ref.read(locallySignedOutProvider.notifier).markSignedIn();
   }
 
+  bool get _isLocallySignedOut => ref.read(locallySignedOutProvider);
+
+  void _invalidateUserData() {
+    ref.invalidate(logsProvider);
+    ref.invalidate(locationsProvider);
+    ref.invalidate(companionsProvider);
+    ref.invalidate(companionCountsProvider);
+    ref.invalidate(companionSeatsByLogProvider);
+    ref.invalidate(companionLastWatchedProvider);
+  }
+
+  Future<void> _removePersistedSession() async {
+    final storage = SharedPreferencesLocalStorage(
+      persistSessionKey: supabasePersistSessionKey(),
+    );
+    await storage.initialize();
+    await storage.removePersistedSession();
+  }
+
+  /// Clears the in-memory Supabase session (keeps server refresh token valid).
+  Future<void> _clearLocalAuthSession() async {
+    await Supabase.instance.client.auth.signOut(scope: SignOutScope.local);
+    await _removePersistedSession();
+    Supabase.instance.client.auth.stopAutoRefresh();
+  }
+
   @override
   Future<void> build() async {
-    await _syncBiometricCredentials();
+    if (!_isLocallySignedOut) {
+      await _syncBiometricCredentials();
+    }
     ref.listen(authStateProvider, (previous, next) {
       next.whenData((state) {
+        if (_isLocallySignedOut) return;
         final session = state.session;
         if (session == null) return;
         if (state.event == AuthChangeEvent.tokenRefreshed ||
@@ -88,6 +120,7 @@ class AuthNotifier extends AsyncNotifier<void> {
   }
 
   Future<void> _syncBiometricCredentials() async {
+    if (_isLocallySignedOut) return;
     final session = Supabase.instance.client.auth.currentSession;
     if (session != null) {
       await _biometrics.saveSession(session);
@@ -98,17 +131,20 @@ class AuthNotifier extends AsyncNotifier<void> {
     await _persistSupabaseSession(session);
     _resumeAuthSession();
     _markSignedIn();
+    _invalidateUserData();
     ref.read(bypassBiometricGateProvider.notifier).enable();
   }
 
   Future<void> signUp(String email, String password) async {
     state = const AsyncLoading();
     state = await AsyncValue.guard(() async {
-      await Supabase.instance.client.auth
+      await _clearLocalAuthSession();
+      final response = await Supabase.instance.client.auth
           .signUp(email: email, password: password);
-      final session = Supabase.instance.client.auth.currentSession;
+      final session = response.session ??
+          Supabase.instance.client.auth.currentSession;
       if (session != null) {
-        await _syncBiometricCredentials();
+        await _biometrics.saveSession(session);
         await _completeSignIn(session);
       }
     });
@@ -117,11 +153,13 @@ class AuthNotifier extends AsyncNotifier<void> {
   Future<void> signIn(String email, String password) async {
     state = const AsyncLoading();
     state = await AsyncValue.guard(() async {
-      await Supabase.instance.client.auth
+      await _clearLocalAuthSession();
+      final response = await Supabase.instance.client.auth
           .signInWithPassword(email: email, password: password);
-      final session = Supabase.instance.client.auth.currentSession;
+      final session = response.session ??
+          Supabase.instance.client.auth.currentSession;
       if (session != null) {
-        await _syncBiometricCredentials();
+        await _biometrics.saveSession(session);
         await _completeSignIn(session);
       }
     });
@@ -142,20 +180,16 @@ class AuthNotifier extends AsyncNotifier<void> {
     });
   }
 
-  /// Local sign-out: removes persisted Supabase session without revoking the
-  /// refresh token on the server, so Face ID can sign back in.
+  /// Local sign-out: clears the active session and cached data. Saves the
+  /// session for Face ID so the same account can be restored quickly.
   Future<void> signOut() async {
     final session = Supabase.instance.client.auth.currentSession;
     if (session != null) {
       await _biometrics.saveSession(session);
     }
 
-    final storage = SharedPreferencesLocalStorage(
-      persistSessionKey: supabasePersistSessionKey(),
-    );
-    await storage.initialize();
-    await storage.removePersistedSession();
-    Supabase.instance.client.auth.stopAutoRefresh();
+    await _clearLocalAuthSession();
+    _invalidateUserData();
     ref.read(locallySignedOutProvider.notifier).markSignedOut();
     ref.read(bypassBiometricGateProvider.notifier).disable();
   }

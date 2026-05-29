@@ -7,6 +7,8 @@ import 'package:http/http.dart' as http;
 import '../models/ocr_data.dart';
 import '../utils/house_format.dart';
 import '../utils/seat_format.dart';
+import '../utils/title_case.dart';
+import '../utils/watched_when.dart';
 
 /// Sends a ticket screenshot to Gemini 2.5 Flash and parses the structured
 /// JSON response into an [OcrData] record for pre-filling the edit screen.
@@ -99,13 +101,13 @@ class OcrService {
       {required String sourceImagePath}) {
     try {
       final map = jsonDecode(jsonText.trim()) as Map<String, dynamic>;
+      final when = splitWatchedDateTimeFromIso(map['showDateTime'] as String?);
       return OcrData(
-        title: (map['movieTitle'] as String?) ?? '',
-        locationName: map['locationName'] as String?,
+        title: normalizeScannedTitle((map['movieTitle'] as String?) ?? ''),
+        locationName: _readLocationName(map),
         house: normalizeHouse(map['house'] as String?),
-        watchedAt: map['showDateTime'] == null
-            ? null
-            : DateTime.tryParse(map['showDateTime'] as String),
+        watchedDate: when.date,
+        watchedTime: when.time,
         seats: _parseSeats(map),
         note: map['screeningNote'] as String?,
         sourceImagePath: sourceImagePath,
@@ -113,6 +115,14 @@ class OcrService {
     } catch (_) {
       return OcrData(title: '', sourceImagePath: sourceImagePath);
     }
+  }
+
+  String? _readLocationName(Map<String, dynamic> map) {
+    for (final key in ['locationName', 'location', 'venue', 'cinema']) {
+      final value = map[key];
+      if (value is String && value.trim().isNotEmpty) return value.trim();
+    }
+    return null;
   }
 
   List<String> _parseSeats(Map<String, dynamic> map) {

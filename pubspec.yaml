@@ -29,6 +29,9 @@ dependencies:
   # Open external apps / URLs (Letterboxd deep links etc.)
   url_launcher: ^6.2.5
 
+  # Interactive maps (locations tab)
+  google_maps_flutter: ^2.12.1
+
   # Config / utilities
   flutter_dotenv: ^5.1.0
   intl: ^0.19.0

@@ -10,9 +10,15 @@ import '../models/log.dart';
 import '../providers/companions_provider.dart';
 import '../providers/logs_provider.dart';
 import '../services/deep_link_service.dart';
+import '../utils/scroll_insets.dart';
+import '../utils/watched_when.dart';
+import '../widgets/frosted_circle_button.dart';
 import 'companion_detail_screen.dart';
 import 'location_detail_screen.dart';
 import 'log_screen.dart';
+
+const _logDetailHeaderHeight = 350.0;
+const _posterAspectHeightFactor = 1.5; // 2:3 poster
 
 class LogDetailScreen extends ConsumerStatefulWidget {
   const LogDetailScreen({super.key, required this.logId});
@@ -52,6 +58,7 @@ class _LogDetailScreenState extends ConsumerState<LogDetailScreen> {
     if (changed == true) {
       ref.invalidate(logsProvider);
       ref.invalidate(logCompanionsProvider(widget.logId));
+      ref.invalidate(companionSeatsByLogProvider);
     }
   }
 
@@ -133,89 +140,19 @@ class _LogDetailScreenState extends ConsumerState<LogDetailScreen> {
                   slivers: [
                     // ── poster header ──────────────────────────────────────
                     SliverAppBar(
-                      expandedHeight: 350,
+                      expandedHeight: _logDetailHeaderHeight,
                       pinned: true,
+                      stretch: true,
                       automaticallyImplyLeading: false,
                       title: null,
                       flexibleSpace: FlexibleSpaceBar(
-                        background: Stack(
-                          fit: StackFit.expand,
-                          children: [
-                            Container(color: Theme.of(context).colorScheme.surfaceContainerHighest),
-                            if (posterUrl != null)
-                              Image.network(
-                                posterUrl,
-                                fit: BoxFit.cover,
-                                gaplessPlayback: true,
-                                errorBuilder: (_, __, ___) => const SizedBox.shrink(),
-                              ),
-                            const DecoratedBox(
-                              decoration: BoxDecoration(
-                                gradient: LinearGradient(
-                                  begin: Alignment.topCenter,
-                                  end: Alignment.bottomCenter,
-                                  colors: [Colors.transparent, Color(0xCC000000)],
-                                  stops: [0.4, 1.0],
-                                ),
-                              ),
-                            ),
-                            // Title + year — bottom left
-                            Positioned(
-                              left: 16,
-                              right: 100,
-                              bottom: 14,
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  if (log.releaseYear != null)
-                                    Text(
-                                      '${log.releaseYear}',
-                                      style: TextStyle(
-                                        color: Colors.white.withValues(alpha: 0.7),
-                                        fontSize: 11,
-                                        fontWeight: FontWeight.w700,
-                                        letterSpacing: 1.2,
-                                      ),
-                                    ),
-                                  Text(
-                                    log.title,
-                                    style: const TextStyle(
-                                      color: Colors.white,
-                                      fontSize: 22,
-                                      fontWeight: FontWeight.w800,
-                                      shadows: [Shadow(blurRadius: 8, color: Colors.black54)],
-                                    ),
-                                    maxLines: 3,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                ],
-                              ),
-                            ),
-                            // Rating — bottom right
-                            if (log.rating != null)
-                              Positioned(
-                                right: 16,
-                                bottom: 14,
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.end,
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Icon(Icons.star_rounded,
-                                        color: Theme.of(context).colorScheme.primary, size: 22),
-                                    Text(
-                                      log.rating!.toStringAsFixed(1),
-                                      style: TextStyle(
-                                        color: Theme.of(context).colorScheme.primary,
-                                        fontSize: 18,
-                                        fontWeight: FontWeight.w800,
-                                        shadows: const [Shadow(blurRadius: 6, color: Colors.black54)],
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                          ],
+                        collapseMode: CollapseMode.parallax,
+                        stretchModes: const [
+                          StretchMode.zoomBackground,
+                        ],
+                        background: _LogDetailPosterHeader(
+                          posterUrl: posterUrl,
+                          log: log,
                         ),
                       ),
                     ),
@@ -242,7 +179,12 @@ class _LogDetailScreenState extends ConsumerState<LogDetailScreen> {
                     ),
                     SliverToBoxAdapter(
                       child: Padding(
-                        padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+                        padding: EdgeInsets.fromLTRB(
+                          16,
+                          8,
+                          16,
+                          scrollBottomInset(context),
+                        ),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
@@ -263,12 +205,13 @@ class _LogDetailScreenState extends ConsumerState<LogDetailScreen> {
                             else
                               _kv('Location', null),
                             _kv(
-                              'Date & time',
-                              log.watchedAt == null
+                              'Watch date',
+                              log.watchedDate == null
                                   ? null
-                                  : DateFormat('EEE d MMM yyyy · HH:mm')
-                                      .format(log.watchedAt!),
+                                  : DateFormat('d MMM yyyy, EEEE')
+                                      .format(log.watchedDate!),
                             ),
+                            _kv('Watch time', formatWatchedTime(log)),
                             _kv('House', log.house),
                             _kv('Seat', log.mySeat),
                             _kv('Notes', log.note),
@@ -331,7 +274,7 @@ class _LogDetailScreenState extends ConsumerState<LogDetailScreen> {
                 Positioned(
                   top: MediaQuery.of(context).padding.top + 8,
                   left: 12,
-                  child: _CircleButton(
+                  child: FrostedCircleButton(
                     icon: Icons.arrow_back,
                     tooltip: 'Back',
                     onTap: () => Navigator.of(context).pop(),
@@ -344,13 +287,13 @@ class _LogDetailScreenState extends ConsumerState<LogDetailScreen> {
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        _CircleButton(
+                        FrostedCircleButton(
                           icon: Icons.edit_outlined,
                           tooltip: 'Edit',
                           onTap: () => _edit(log),
                         ),
                         const SizedBox(width: 8),
-                        _CircleButton(
+                        FrostedCircleButton(
                           icon: Icons.delete_outline,
                           tooltip: 'Delete',
                           onTap: () => _delete(log),
@@ -393,6 +336,113 @@ class _LogDetailScreenState extends ConsumerState<LogDetailScreen> {
           Flexible(fit: FlexFit.loose, child: child),
         ],
       ),
+    );
+  }
+}
+
+class _LogDetailPosterHeader extends StatelessWidget {
+  const _LogDetailPosterHeader({
+    required this.posterUrl,
+    required this.log,
+  });
+
+  final String? posterUrl;
+  final Log log;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final width = MediaQuery.sizeOf(context).width;
+    final posterHeight = width * _posterAspectHeightFactor;
+
+    return Stack(
+      fit: StackFit.expand,
+      clipBehavior: Clip.hardEdge,
+      children: [
+        ColoredBox(color: cs.surfaceContainerHighest),
+        if (posterUrl != null)
+          Align(
+            alignment: Alignment.bottomCenter,
+            child: Image.network(
+              posterUrl!,
+              width: width,
+              height: posterHeight,
+              fit: BoxFit.cover,
+              alignment: Alignment.bottomCenter,
+              gaplessPlayback: true,
+              errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+            ),
+          ),
+        const DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [Colors.transparent, Color(0xCC000000)],
+              stops: [0.4, 1.0],
+            ),
+          ),
+        ),
+        Positioned(
+          left: 16,
+          right: 100,
+          bottom: 14,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (log.releaseYear != null)
+                Text(
+                  '${log.releaseYear}',
+                  style: TextStyle(
+                    color: Colors.white.withValues(alpha: 0.7),
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 1.2,
+                  ),
+                ),
+              Text(
+                log.title,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 22,
+                  fontWeight: FontWeight.w800,
+                  shadows: [Shadow(blurRadius: 8, color: Colors.black54)],
+                ),
+                maxLines: 3,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ],
+          ),
+        ),
+        if (log.rating != null)
+          Positioned(
+            right: 16,
+            bottom: 14,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  Icons.star_rounded,
+                  color: cs.primary,
+                  size: 22,
+                ),
+                Text(
+                  log.rating!.toStringAsFixed(1),
+                  style: TextStyle(
+                    color: cs.primary,
+                    fontSize: 18,
+                    fontWeight: FontWeight.w800,
+                    shadows: const [
+                      Shadow(blurRadius: 6, color: Colors.black54),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+      ],
     );
   }
 }
@@ -460,39 +510,6 @@ class _ExternalButton extends StatelessWidget {
               letterSpacing: 2,
               color: cs.onSurfaceVariant,
             ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _CircleButton extends StatelessWidget {
-  const _CircleButton({
-    required this.icon,
-    required this.tooltip,
-    required this.onTap,
-  });
-  final IconData icon;
-  final String tooltip;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    return Tooltip(
-      message: tooltip,
-      child: Material(
-        color: cs.surface.withValues(alpha: 0.92),
-        elevation: 3,
-        shadowColor: Colors.black26,
-        shape: const CircleBorder(),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.all(10),
-            child: Icon(icon, size: 22, color: cs.onSurface),
           ),
         ),
       ),

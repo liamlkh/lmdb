@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:http/http.dart' as http;
 
@@ -19,6 +20,13 @@ class PlaceResult {
   final double? longitude;
 }
 
+class PlaceCoordinates {
+  const PlaceCoordinates({required this.latitude, required this.longitude});
+
+  final double latitude;
+  final double longitude;
+}
+
 class _LatLng {
   const _LatLng(this.lat, this.lng);
   final double lat;
@@ -27,9 +35,11 @@ class _LatLng {
 
 /// Header image for a location, plus an optional setup hint when preview fails.
 class LocationPreview {
-  const LocationPreview({this.imageUrl, this.setupHint});
+  const LocationPreview({this.imageUrl, this.setupHint, this.isRealPhoto = false});
   final String? imageUrl;
   final String? setupHint;
+  /// True only when [imageUrl] is a real place photo (not a static map tile).
+  final bool isRealPhoto;
 
   static const mapsKeyRestrictionHint =
       'Map preview is blocked for this API key. In Google Cloud Console → '
@@ -52,6 +62,41 @@ class PlacesService {
 
   bool get isConfigured => _apiKey != null;
 
+  /// `GOOGLE_MAP_STYLE=cloud` uses [googleMapId]; otherwise embedded dark JSON.
+  bool get useCloudMapStyle =>
+      dotenv.maybeGet('GOOGLE_MAP_STYLE')?.trim().toLowerCase() == 'cloud';
+
+  /// Cloud Console map ID for the current platform (linked to your map style).
+  ///
+  /// Map IDs are per-platform in Google Cloud — use [GOOGLE_MAP_ID_IOS] /
+  /// [GOOGLE_MAP_ID_ANDROID], or a single [GOOGLE_MAP_ID] fallback.
+  String? get googleMapId {
+    final platformKey = switch (defaultTargetPlatform) {
+      TargetPlatform.iOS => 'GOOGLE_MAP_ID_IOS',
+      TargetPlatform.android => 'GOOGLE_MAP_ID_ANDROID',
+      _ => null,
+    };
+    final candidates = [
+      if (platformKey != null) dotenv.maybeGet(platformKey),
+      dotenv.maybeGet('GOOGLE_MAP_ID'),
+    ];
+    for (final raw in candidates) {
+      if (raw == null) continue;
+      final id = raw.trim();
+      if (id.isNotEmpty) return id;
+    }
+    return null;
+  }
+
+  /// Resolves coordinates for a linked Google place id.
+  Future<PlaceCoordinates?> coordinatesForPlaceId(String placeId) async {
+    final key = _apiKey;
+    if (key == null || placeId.isEmpty) return null;
+    final coords = await _coordsFromPlaceId(placeId, key);
+    if (coords == null) return null;
+    return PlaceCoordinates(latitude: coords.lat, longitude: coords.lng);
+  }
+
   /// Preview image for a linked place: venue photo when available, otherwise a
   /// static map centred on the address (typical for geocoded street addresses).
   Future<String?> getPhotoUrl(String placeId, {int maxWidth = 800}) async {
@@ -73,7 +118,7 @@ class PlacesService {
       if (details != null) {
         final photoUrl = await _photoUrlFromDetails(details, key, maxWidth);
         if (photoUrl != null) {
-          return LocationPreview(imageUrl: photoUrl);
+          return LocationPreview(imageUrl: photoUrl, isRealPhoto: true);
         }
       }
 

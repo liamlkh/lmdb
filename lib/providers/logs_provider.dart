@@ -12,7 +12,8 @@ class LogsNotifier extends AsyncNotifier<List<Log>> {
     final rows = await _db
         .from('logs')
         .select()
-        .order('watched_at', ascending: false);
+        .order('watched_date', ascending: false)
+        .order('watched_time', ascending: false);
     return rows.map(Log.fromJson).toList();
   }
 

@@ -5,6 +5,17 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
+fun readGoogleMapsApiKey(): String {
+    val envFile = rootProject.file("../.env")
+    if (!envFile.exists()) return ""
+    return envFile.readLines()
+        .firstOrNull { it.startsWith("GOOGLE_PLACES_API_KEY=") }
+        ?.substringAfter("=")
+        ?.trim()
+        ?.trim('"')
+        ?: ""
+}
+
 android {
     namespace = "com.example.film"
     compileSdk = flutter.compileSdkVersion
@@ -28,6 +39,7 @@ android {
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        manifestPlaceholders["googleMapsApiKey"] = readGoogleMapsApiKey()
     }
 
     buildTypes {

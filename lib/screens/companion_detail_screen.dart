@@ -6,6 +6,9 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../models/companion.dart';
 import '../models/log.dart';
 import '../providers/companions_provider.dart';
+import '../utils/scroll_insets.dart';
+import '../utils/watched_when.dart';
+import '../widgets/frosted_circle_button.dart';
 import '../widgets/log_list_tile.dart';
 import 'log_detail_screen.dart';
 
@@ -84,6 +87,7 @@ class _CompanionDetailScreenState
     if (ok != true || !mounted) return;
     await ref.read(companionsProvider.notifier).delete(_companion.id);
     ref.invalidate(companionCountsProvider);
+    ref.invalidate(companionSeatsByLogProvider);
     if (!mounted) return;
     Navigator.of(context).pop();
   }
@@ -103,15 +107,8 @@ class _CompanionDetailScreenState
         return (log: Log.fromJson(logJson), seat: r['seat'] as String?);
       }).toList();
 
-      // Sort by watched_at descending (nulls last)
-      entries.sort((a, b) {
-        final wa = a.log.watchedAt;
-        final wb = b.log.watchedAt;
-        if (wa == null && wb == null) return 0;
-        if (wa == null) return 1;
-        if (wb == null) return -1;
-        return wb.compareTo(wa);
-      });
+      // Sort by watch date/time descending (nulls last).
+      entries.sort((a, b) => compareLogsByWatched(a.log, b.log));
 
       setState(() {
         _entries = entries;
@@ -129,7 +126,7 @@ class _CompanionDetailScreenState
   int get _thisYear {
     final y = DateTime.now().year;
     return _entries
-        .where((e) => e.log.watchedAt?.year == y)
+        .where((e) => e.log.watchedDate?.year == y)
         .length;
   }
 
@@ -137,8 +134,8 @@ class _CompanionDetailScreenState
     final now = DateTime.now();
     return _entries
         .where((e) =>
-            e.log.watchedAt?.year == now.year &&
-            e.log.watchedAt?.month == now.month)
+            e.log.watchedDate?.year == now.year &&
+            e.log.watchedDate?.month == now.month)
         .length;
   }
 
@@ -148,20 +145,17 @@ class _CompanionDetailScreenState
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
+    final topPadding = MediaQuery.of(context).padding.top;
+
     return Scaffold(
       body: Stack(
         children: [
-          RefreshIndicator(
-        onRefresh: _load,
-        child: CustomScrollView(
-          slivers: [
-            // ── header ──────────────────────────────────────────────────
-            SliverAppBar(
-              expandedHeight: 140,
-              pinned: true,
-              automaticallyImplyLeading: false,
-              flexibleSpace: FlexibleSpaceBar(
-                background: Stack(
+          Column(
+            children: [
+              // ── fixed header ─────────────────────────────────────────
+              SizedBox(
+                height: 140 + topPadding,
+                child: Stack(
                   fit: StackFit.expand,
                   children: [
                     // Gradient background
@@ -207,12 +201,12 @@ class _CompanionDetailScreenState
                         overflow: TextOverflow.ellipsis,
                       ),
                     ),
-                    // Last watched — bottom right
+                    // Last together — bottom right
                     if (!_loading)
                       Builder(builder: (context) {
                         final last = _entries
-                            .where((e) => e.log.watchedAt != null)
-                            .map((e) => e.log.watchedAt!)
+                            .map((e) => combinedWatchedDateTime(e.log))
+                            .whereType<DateTime>()
                             .fold<DateTime?>(
                                 null,
                                 (a, b) =>
@@ -221,32 +215,28 @@ class _CompanionDetailScreenState
                         return Positioned(
                           right: 16,
                           bottom: 14,
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.end,
-                            mainAxisSize: MainAxisSize.min,
+                          child: Row(
                             children: [
-                              Row(
-                                children: [
-                                  Text(
-                                    'LAST WATCHED',
-                                    style: TextStyle(
-                                      color: Colors.white.withValues(alpha: 0.65),
-                                      fontSize: 9,
-                                      fontWeight: FontWeight.w700,
-                                      letterSpacing: 1.2,
-                                    ),
-                                  ),
-                                  const SizedBox(width: 6),
-                                  Text(
-                                    DateFormat('d MMM yyyy').format(last).toUpperCase(),
-                                    style: TextStyle(
-                                      color: Colors.white.withValues(alpha: 0.9),
-                                      fontSize: 10,
-                                      fontWeight: FontWeight.w700,
-                                      letterSpacing: 0.8,
-                                    ),
-                                  ),
-                                ],
+                              Text(
+                                'LAST TOGETHER',
+                                style: TextStyle(
+                                  color: Colors.white.withValues(alpha: 0.65),
+                                  fontSize: 9,
+                                  fontWeight: FontWeight.w700,
+                                  letterSpacing: 1.2,
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              Text(
+                                DateFormat('d MMM yyyy')
+                                    .format(last)
+                                    .toUpperCase(),
+                                style: TextStyle(
+                                  color: Colors.white.withValues(alpha: 0.9),
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w700,
+                                  letterSpacing: 0.8,
+                                ),
                               ),
                             ],
                           ),
@@ -255,90 +245,116 @@ class _CompanionDetailScreenState
                   ],
                 ),
               ),
-            ),
 
-            // ── body ─────────────────────────────────────────────────────
-            if (_loading)
-              const SliverFillRemaining(
-                child: Center(child: CircularProgressIndicator()),
-              )
-            else ...[
-              SliverToBoxAdapter(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      // Stats row
-                      if (_total > 0) ...[
-                        Row(
-                          children: [
-                            _CountBadge(value: _total, label: 'Together'),
-                            const SizedBox(width: 10),
-                            _CountBadge(
-                                value: _thisYear, label: 'This year'),
-                            const SizedBox(width: 10),
-                            _CountBadge(
-                                value: _thisMonth, label: 'This month'),
-                          ],
+              // ── scrollable body ───────────────────────────────────────
+              Expanded(
+                child: RefreshIndicator(
+                  onRefresh: _load,
+                  child: CustomScrollView(
+                    slivers: [
+                      if (_loading)
+                        const SliverFillRemaining(
+                          child: Center(child: CircularProgressIndicator()),
+                        )
+                      else ...[
+                        // ── stats (scroll away) ───────────────────────
+                        SliverToBoxAdapter(
+                          child: Padding(
+                            padding:
+                                const EdgeInsets.fromLTRB(16, 14, 16, 0),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                if (_total > 0)
+                                  Row(
+                                    children: [
+                                      _CountBadge(
+                                          value: _total, label: 'Together'),
+                                      const SizedBox(width: 10),
+                                      _CountBadge(
+                                          value: _thisYear,
+                                          label: 'This year'),
+                                      const SizedBox(width: 10),
+                                      _CountBadge(
+                                          value: _thisMonth,
+                                          label: 'This month'),
+                                    ],
+                                  ),
+                                if (_companion.notes?.isNotEmpty == true) ...[
+                                  const SizedBox(height: 12),
+                                  Text(
+                                    _companion.notes!,
+                                    style: theme.textTheme.bodyMedium
+                                        ?.copyWith(
+                                            color: cs.onSurfaceVariant),
+                                  ),
+                                ],
+                                const SizedBox(height: 24),
+                                Text(
+                                  'FILMS WATCHED TOGETHER',
+                                  style:
+                                      theme.textTheme.labelMedium?.copyWith(
+                                    fontWeight: FontWeight.w800,
+                                    letterSpacing: 2,
+                                  ),
+                                ),
+                                const SizedBox(height: 12),
+                                const Divider(height: 1),
+                              ],
+                            ),
+                          ),
+                        ),
+
+                        // ── log list ──────────────────────────────────
+                        if (_entries.isEmpty)
+                          const SliverFillRemaining(
+                            child: Center(
+                                child:
+                                    Text('No films logged together yet.')),
+                          )
+                        else
+                          SliverList(
+                            delegate: SliverChildBuilderDelegate(
+                              (_, i) {
+                                final e = _entries[i];
+                                return LogListTile(
+                                  log: e.log,
+                                  onTap: () async {
+                                    await Navigator.push(
+                                      context,
+                                      MaterialPageRoute(
+                                        builder: (_) => LogDetailScreen(
+                                            logId: e.log.id!),
+                                      ),
+                                    );
+                                    ref.invalidate(
+                                        companionSeatsByLogProvider);
+                                    _load();
+                                  },
+                                );
+                              },
+                              childCount: _entries.length,
+                            ),
+                          ),
+                        SliverPadding(
+                          padding: EdgeInsets.only(
+                              bottom: scrollBottomInset(context)),
+                          sliver:
+                              const SliverToBoxAdapter(child: SizedBox.shrink()),
                         ),
                       ],
-                      if (_companion.notes?.isNotEmpty == true) ...[
-                        const SizedBox(height: 12),
-                        Text(_companion.notes!,
-                            style: theme.textTheme.bodyMedium?.copyWith(
-                                color: cs.onSurfaceVariant)),
-                      ],
-                      const SizedBox(height: 24),
-                      Text('FILMS WATCHED TOGETHER',
-                          style: theme.textTheme.labelMedium?.copyWith(
-                            fontWeight: FontWeight.w800,
-                            letterSpacing: 2,
-                          )),
-                      const SizedBox(height: 12),
-                      const Divider(height: 1),
                     ],
                   ),
                 ),
               ),
-              if (_entries.isEmpty)
-                const SliverFillRemaining(
-                  child: Center(
-                      child: Text('No films logged together yet.')),
-                )
-              else
-                SliverList(
-                  delegate: SliverChildBuilderDelegate(
-                    (_, i) {
-                      final e = _entries[i];
-                      return LogListTile(
-                        log: e.log,
-                        companionSeat: e.seat,
-                        onTap: () async {
-                          await Navigator.push(
-                            context,
-                            MaterialPageRoute(
-                              builder: (_) =>
-                                  LogDetailScreen(logId: e.log.id!),
-                            ),
-                          );
-                          _load();
-                        },
-                      );
-                    },
-                    childCount: _entries.length,
-                  ),
-                ),
-              const SliverToBoxAdapter(child: SizedBox(height: 24)),
             ],
-          ],
-        ),
-      ),
+          ),
+
           // Back button — top left
           Positioned(
-            top: MediaQuery.of(context).padding.top + 8,
+            top: topPadding + 8,
             left: 12,
-            child: _CircleOverlayButton(
+            child: FrostedCircleButton(
               icon: Icons.arrow_back,
               tooltip: 'Back',
               onTap: () => Navigator.of(context).pop(),
@@ -346,18 +362,18 @@ class _CompanionDetailScreenState
           ),
           // Edit + delete — top right, horizontal
           Positioned(
-            top: MediaQuery.of(context).padding.top + 8,
+            top: topPadding + 8,
             right: 12,
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                _CircleOverlayButton(
+                FrostedCircleButton(
                   icon: Icons.edit_outlined,
                   tooltip: 'Edit',
                   onTap: _edit,
                 ),
                 const SizedBox(width: 8),
-                _CircleOverlayButton(
+                FrostedCircleButton(
                   icon: Icons.delete_outline,
                   tooltip: 'Delete',
                   onTap: _delete,
@@ -366,41 +382,6 @@ class _CompanionDetailScreenState
             ),
           ),
         ],
-      ),
-    );
-  }
-}
-
-// ── circle overlay button ────────────────────────────────────────────────────
-
-class _CircleOverlayButton extends StatelessWidget {
-  const _CircleOverlayButton({
-    required this.icon,
-    required this.tooltip,
-    required this.onTap,
-  });
-  final IconData icon;
-  final String tooltip;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    return Tooltip(
-      message: tooltip,
-      child: Material(
-        color: cs.surface.withValues(alpha: 0.92),
-        elevation: 3,
-        shadowColor: Colors.black26,
-        shape: const CircleBorder(),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.all(10),
-            child: Icon(icon, size: 22, color: cs.onSurface),
-          ),
-        ),
       ),
     );
   }

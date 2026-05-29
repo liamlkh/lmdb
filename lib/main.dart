@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -8,6 +9,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'providers/auth_provider.dart';
 import 'screens/auth_screen.dart';
 import 'screens/home_screen.dart';
+import 'widgets/dismiss_keyboard.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -38,6 +40,10 @@ class LmdbApp extends StatelessWidget {
     return MaterialApp(
       title: 'lmdb',
       debugShowCheckedModeBanner: false,
+      builder: (context, child) {
+        if (child == null) return const SizedBox.shrink();
+        return DismissKeyboard(child: child);
+      },
       theme: ThemeData(
         colorScheme: ColorScheme.fromSeed(
           seedColor: const Color(0xFFE50914),
@@ -165,11 +171,19 @@ class _BiometricUnlockGateState extends ConsumerState<_BiometricUnlockGate> {
   }
 
   Future<void> _unlock() async {
-    final ok = await ref.read(biometricAuthServiceProvider).authenticate();
-    if (!mounted) return;
-    if (ok) {
-      setState(() => _needsUnlock = false);
+    try {
+      final ok = await ref.read(biometricAuthServiceProvider).authenticate();
+      if (!mounted) return;
+      if (ok) {
+        setState(() => _needsUnlock = false);
+      }
+    } on PlatformException {
+      if (!mounted) return;
     }
+  }
+
+  Future<void> _signInWithPassword() async {
+    await ref.read(authNotifierProvider.notifier).signOut();
   }
 
   @override
@@ -191,6 +205,11 @@ class _BiometricUnlockGateState extends ConsumerState<_BiometricUnlockGate> {
                 FilledButton(
                   onPressed: _unlock,
                   child: const Text('Try again'),
+                ),
+                const SizedBox(height: 8),
+                TextButton(
+                  onPressed: _signInWithPassword,
+                  child: const Text('Sign in with password'),
                 ),
               ],
             ],

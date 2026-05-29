@@ -14,5 +14,6 @@ build/
 ios/Pods/
 ios/Flutter/Flutter.framework
 ios/Flutter/Flutter.podspec
+ios/Flutter/Secrets.xcconfig
 android/.gradle/
 android/local.properties

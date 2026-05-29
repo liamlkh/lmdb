@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../models/location.dart';
+import '../services/places_service.dart';
 
 /// All locations ordered by name. Publicly readable per RLS.
 final locationsProvider = FutureProvider<List<Location>>((ref) async {
@@ -23,6 +24,11 @@ Future<Location> updateLocation(
         'name': location.name,
         if (location.type != null) 'type': location.type!.dbValue,
         'google_place_id': location.googlePlaceId,
+        if (location.latitude != null && location.longitude != null) ...{
+          'latitude': location.latitude,
+          'longitude': location.longitude,
+        },
+        'notes': location.notes,
       })
       .eq('id', location.id)
       .select()
@@ -49,8 +55,11 @@ Future<Location> createLocation(
   SupabaseClient db,
   String name,
   LocationType? type,
-  String? googlePlaceId,
-) async {
+  String? googlePlaceId, {
+  String? notes,
+  double? latitude,
+  double? longitude,
+}) async {
   final row = await db
       .from('locations')
       .insert(Location(
@@ -58,8 +67,37 @@ Future<Location> createLocation(
         name: name,
         type: type,
         googlePlaceId: googlePlaceId,
+        latitude: latitude,
+        longitude: longitude,
+        notes: notes,
       ).toInsertJson())
       .select()
       .single();
   return Location.fromJson(row);
+}
+
+/// Fills missing coordinates from Google Places for linked locations.
+Future<int> backfillMissingLocationCoordinates(
+  SupabaseClient db,
+  List<Location> locations,
+) async {
+  if (!PlacesService.instance.isConfigured) return 0;
+
+  var updated = 0;
+  for (final location in locations) {
+    if (location.hasCoordinates || location.googlePlaceId == null) continue;
+    final coords =
+        await PlacesService.instance.coordinatesForPlaceId(location.googlePlaceId!);
+    if (coords == null) continue;
+    try {
+      await db.from('locations').update({
+        'latitude': coords.latitude,
+        'longitude': coords.longitude,
+      }).eq('id', location.id);
+      updated++;
+    } on PostgrestException catch (e) {
+      if (e.code == 'PGRST204') rethrow;
+    }
+  }
+  return updated;
 }

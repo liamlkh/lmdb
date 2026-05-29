@@ -7,6 +7,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../models/log.dart';
+import '../utils/watched_when.dart';
 
 /// Exports the log list to a CSV file and opens the native share sheet.
 class CsvService {
@@ -19,7 +20,8 @@ class CsvService {
     'tmdb_id',
     'poster_path',
     'release_year',
-    'watched_at',
+    'watched_date',
+    'watched_time',
     'location_id',
     'house',
     'my_seat',
@@ -38,7 +40,8 @@ class CsvService {
           l.tmdbId ?? '',
           l.posterPath ?? '',
           l.releaseYear ?? '',
-          l.watchedAt?.toIso8601String() ?? '',
+          l.watchedDate != null ? watchedDateToJson(l.watchedDate!) : '',
+          l.watchedTime != null ? watchedTimeToJson(l.watchedTime!) : '',
           l.locationId ?? '',
           l.house ?? '',
           l.mySeat ?? '',

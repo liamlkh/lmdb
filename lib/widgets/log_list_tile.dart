@@ -1,42 +1,55 @@
 import 'package:flutter/material.dart';
-import 'package:intl/intl.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../models/log.dart';
+import '../providers/companions_provider.dart';
+import '../utils/watched_when.dart';
 
-/// Shared list-tile for displaying a [Log] row in location / companion detail
-/// screens.
-///
-/// Pass [companionSeat] to show the companion's seat highlighted in the
-/// primary colour (used on the companion detail screen).
-class LogListTile extends StatelessWidget {
+/// Shared list-tile for displaying a [Log] row in location / calendar /
+/// companion detail screens.
+class LogListTile extends ConsumerWidget {
   const LogListTile({
     super.key,
     required this.log,
     required this.onTap,
-    this.companionSeat,
+    this.showDate = true,
+    this.showTime = false,
+    this.showSeats = true,
+    this.contentPadding =
+        const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
   });
 
   final Log log;
   final VoidCallback onTap;
-
-  /// When non-null, an extra seat badge is appended in primary colour.
-  final String? companionSeat;
+  final bool showDate;
+  final bool showTime;
+  final bool showSeats;
+  final EdgeInsetsGeometry contentPadding;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
-    final watchedAt = log.watchedAt;
-    final dateFmt = watchedAt == null
+    final dateFmt = log.watchedDate == null
         ? null
-        : DateFormat('d MMM yyyy · HH:mm').format(watchedAt);
+        : formatWatchedWhen(log, uppercase: true);
 
-    final hasHouseSeat = log.house?.isNotEmpty == true ||
-        log.mySeat?.isNotEmpty == true ||
-        companionSeat?.isNotEmpty == true;
+    final companionSeats = !showSeats || log.id == null
+        ? const <String>[]
+        : ref.watch(companionSeatsByLogProvider).value?[log.id!] ??
+            const <String>[];
+    final companionSeatsLabel =
+        companionSeats.isEmpty ? null : companionSeats.join(', ');
+
+    final timeLabel = showTime ? formatWatchedTime(log) : null;
+
+    final hasHouseSeat = showSeats &&
+        (log.house?.isNotEmpty == true ||
+            log.mySeat?.isNotEmpty == true ||
+            companionSeatsLabel != null);
 
     return ListTile(
-      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+      contentPadding: contentPadding,
       leading: log.posterPath != null
           ? ClipRRect(
               borderRadius: BorderRadius.circular(4),
@@ -57,18 +70,27 @@ class LogListTile extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (dateFmt != null)
+          if (showDate && dateFmt != null)
             Text(
-              dateFmt.toUpperCase(),
+              dateFmt,
               style: theme.textTheme.bodySmall?.copyWith(
                 fontSize: 10,
                 fontWeight: FontWeight.w600,
                 letterSpacing: 0.8,
               ),
             ),
+          if (timeLabel != null)
+            Text(
+              timeLabel,
+              style: theme.textTheme.bodySmall?.copyWith(
+                fontSize: 10,
+                fontWeight: FontWeight.w600,
+                letterSpacing: 0.8,
+                color: cs.onSurfaceVariant,
+              ),
+            ),
           if (hasHouseSeat)
             Row(
-              mainAxisSize: MainAxisSize.min,
               children: [
                 if (log.house?.isNotEmpty == true) ...[
                   Icon(Icons.meeting_room_outlined,
@@ -98,18 +120,22 @@ class LogListTile extends StatelessWidget {
                   ),
                 ],
                 if (log.mySeat?.isNotEmpty == true &&
-                    companionSeat?.isNotEmpty == true)
+                    companionSeatsLabel != null)
                   const SizedBox(width: 10),
-                if (companionSeat?.isNotEmpty == true) ...[
+                if (companionSeatsLabel != null) ...[
                   Icon(Icons.event_seat_outlined,
                       size: 12, color: cs.primary),
                   const SizedBox(width: 3),
-                  Text(
-                    companionSeat!,
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: cs.primary,
-                      fontWeight: FontWeight.w600,
-                      letterSpacing: 0.5,
+                  Flexible(
+                    child: Text(
+                      companionSeatsLabel,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: cs.primary,
+                        fontWeight: FontWeight.w600,
+                        letterSpacing: 0.5,
+                      ),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
                     ),
                   ),
                 ],
@@ -118,12 +144,19 @@ class LogListTile extends StatelessWidget {
         ],
       ),
       trailing: log.rating != null
-          ? Text(
-              log.rating!.toStringAsFixed(1),
-              style: theme.textTheme.bodyMedium?.copyWith(
-                color: cs.primary,
-                fontWeight: FontWeight.w600,
-              ),
+          ? Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.star_rounded, color: cs.primary, size: 18),
+                Text(
+                  log.rating!.toStringAsFixed(1),
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: cs.primary,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
             )
           : null,
       onTap: onTap,

@@ -1,3 +1,7 @@
+import 'package:flutter/material.dart';
+
+import '../utils/watched_when.dart';
+
 /// A single film viewing — one row in the `logs` table.
 class Log {
   Log({
@@ -7,7 +11,8 @@ class Log {
     required this.title,
     this.posterPath,
     this.releaseYear,
-    this.watchedAt,
+    this.watchedDate,
+    this.watchedTime,
     this.locationId,
     this.house,
     this.mySeat,
@@ -23,7 +28,8 @@ class Log {
   String title;
   String? posterPath;
   int? releaseYear;
-  DateTime? watchedAt;
+  DateTime? watchedDate;
+  TimeOfDay? watchedTime;
   String? locationId;
   String? house;
   String? mySeat;
@@ -39,7 +45,8 @@ class Log {
         'title': title,
         if (posterPath != null) 'poster_path': posterPath,
         if (releaseYear != null) 'release_year': releaseYear,
-        if (watchedAt != null) 'watched_at': watchedAt!.toIso8601String(),
+        if (watchedDate != null) 'watched_date': watchedDateToJson(watchedDate!),
+        if (watchedTime != null) 'watched_time': watchedTimeToJson(watchedTime!),
         'location_id': locationId,
         if (house?.isNotEmpty == true) 'house': house,
         if (mySeat?.isNotEmpty == true) 'my_seat': mySeat,
@@ -53,7 +60,10 @@ class Log {
         'title': title,
         'poster_path': posterPath,
         'release_year': releaseYear,
-        'watched_at': watchedAt?.toIso8601String(),
+        'watched_date':
+            watchedDate != null ? watchedDateToJson(watchedDate!) : null,
+        'watched_time':
+            watchedTime != null ? watchedTimeToJson(watchedTime!) : null,
         'location_id': locationId,
         'house': house?.isNotEmpty == true ? house : null,
         'my_seat': mySeat?.isNotEmpty == true ? mySeat : null,
@@ -68,9 +78,8 @@ class Log {
         title: (json['title'] as String?) ?? '',
         posterPath: json['poster_path'] as String?,
         releaseYear: json['release_year'] as int?,
-        watchedAt: json['watched_at'] != null
-            ? DateTime.tryParse(json['watched_at'] as String)
-            : null,
+        watchedDate: parseWatchedDate(json['watched_date']),
+        watchedTime: parseWatchedTime(json['watched_time']),
         locationId: json['location_id'] as String?,
         house: json['house'] as String?,
         mySeat: json['my_seat'] as String?,
@@ -88,7 +97,8 @@ class Log {
     String? title,
     String? posterPath,
     int? releaseYear,
-    DateTime? watchedAt,
+    DateTime? watchedDate,
+    TimeOfDay? watchedTime,
     String? locationId,
     String? house,
     String? mySeat,
@@ -104,7 +114,8 @@ class Log {
         title: title ?? this.title,
         posterPath: posterPath ?? this.posterPath,
         releaseYear: releaseYear ?? this.releaseYear,
-        watchedAt: watchedAt ?? this.watchedAt,
+        watchedDate: watchedDate ?? this.watchedDate,
+        watchedTime: watchedTime ?? this.watchedTime,
         locationId: locationId ?? this.locationId,
         house: house ?? this.house,
         mySeat: mySeat ?? this.mySeat,

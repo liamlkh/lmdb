@@ -205,12 +205,37 @@ class BiometricAuthService {
     await completer.future;
   }
 
+  bool _isBenignAuthFailure(PlatformException error) {
+    switch (error.code) {
+      case 'UserCanceled':
+      case 'Canceled':
+      case 'UserFallback':
+      case 'AuthenticationFailed':
+      case 'NotAvailable':
+      case 'NotEnrolled':
+      case 'LockedOut':
+      case 'PermanentlyLockedOut':
+      case 'PasscodeNotSet':
+        return true;
+      default:
+        return false;
+    }
+  }
+
   Future<bool> authenticate() async {
     if (!await canUseBiometrics()) return false;
-    return _localAuth.authenticate(
-      localizedReason: 'Unlock lmdb',
-      options: const AuthenticationOptions(biometricOnly: true),
-    );
+    try {
+      return await _localAuth.authenticate(
+        localizedReason: 'Unlock lmdb',
+        options: const AuthenticationOptions(
+          biometricOnly: false,
+          stickyAuth: true,
+        ),
+      );
+    } on PlatformException catch (error) {
+      if (_isBenignAuthFailure(error)) return false;
+      rethrow;
+    }
   }
 
   Never _throwExpiredCredentials() {

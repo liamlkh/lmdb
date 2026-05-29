@@ -12,11 +12,21 @@ import '../models/ocr_data.dart';
 import '../providers/companions_provider.dart';
 import '../providers/locations_provider.dart';
 import '../providers/logs_provider.dart';
-import '../services/places_service.dart';
 import '../services/tmdb_service.dart';
-import '../widgets/places_picker_sheet.dart';
+import '../utils/scroll_insets.dart';
+import '../utils/tmdb_language.dart';
+import '../utils/watched_when.dart';
+import '../widgets/edit_location_dialog.dart';
+import '../widgets/frosted_circle_button.dart';
+import '../widgets/half_star_rating.dart';
+import '../widgets/list_search_field.dart';
 import '../utils/house_format.dart';
+import '../utils/location_match.dart';
 import '../utils/seat_format.dart';
+import 'log_detail_screen.dart';
+
+const _locationPickAddNew = '__new__';
+const _locationPickClear = '__clear__';
 
 /// Used both for confirming OCR results and for editing an existing log.
 /// Pass [log] to edit an existing entry, [ocrData] for a ticket import,
@@ -58,10 +68,12 @@ class _LogScreenState extends ConsumerState<LogScreen> {
   late final TextEditingController _mySeat;
   late final TextEditingController _note;
 
-  DateTime? _watchedAt;
+  DateTime? _watchedDate;
+  TimeOfDay? _watchedTime;
   double? _rating;
   TmdbMatch? _tmdb;
   bool _searchingTmdb = false;
+  bool _refreshingTmdbMeta = false;
   bool _tmdbSelectionLocked = false;
   Timer? _tmdbDebounce;
   String _titleText = '';
@@ -69,7 +81,6 @@ class _LogScreenState extends ConsumerState<LogScreen> {
   // Location state
   Location? _selectedLocation;
   bool _ocrLocationMatched = false;
-  static const _addNewLocationValue = '__new__';
 
   // Companions
   final List<_CompanionEntry> _companions = [];
@@ -91,7 +102,8 @@ class _LogScreenState extends ConsumerState<LogScreen> {
       _mySeat =
           TextEditingController(text: normalizeSeat(log.mySeat) ?? '');
       _note = TextEditingController(text: log.note ?? '');
-      _watchedAt = log.watchedAt;
+      _watchedDate = log.watchedDate;
+      _watchedTime = log.watchedTime;
       _rating = log.rating;
       if (log.tmdbId != null) {
         _tmdb = TmdbMatch(
@@ -101,6 +113,9 @@ class _LogScreenState extends ConsumerState<LogScreen> {
           releaseDate: log.releaseYear?.toString(),
           voteAverage: null,
         );
+        _tmdbSelectionLocked = true;
+        WidgetsBinding.instance
+            .addPostFrameCallback((_) => _refreshTmdbMetadata());
       } else {
         WidgetsBinding.instance
             .addPostFrameCallback((_) => _runTmdbLookup());
@@ -121,7 +136,8 @@ class _LogScreenState extends ConsumerState<LogScreen> {
         );
       }
       _note = TextEditingController(text: ocr?.note ?? '');
-      _watchedAt = ocr?.watchedAt;
+      _watchedDate = ocr?.watchedDate;
+      _watchedTime = ocr?.watchedTime;
       WidgetsBinding.instance.addPostFrameCallback((_) => _runTmdbLookup());
     }
     _titleText = _title.text;
@@ -195,6 +211,30 @@ class _LogScreenState extends ConsumerState<LogScreen> {
     super.dispose();
   }
 
+  Future<void> _refreshTmdbMetadata() async {
+    final current = _tmdb;
+    if (current == null || !TmdbService.instance.isConfigured) return;
+
+    setState(() => _refreshingTmdbMeta = true);
+    final fresh = await TmdbService.instance.fetchMovie(
+      current.id,
+      language: tmdbLanguageForQuery(_title.text.trim()),
+    );
+    if (!mounted) return;
+    setState(() {
+      _refreshingTmdbMeta = false;
+      if (fresh != null) {
+        _tmdb = current.copyWith(
+          title: fresh.title,
+          posterPath: current.posterPath ?? fresh.posterPath,
+          releaseDate: fresh.releaseDate ?? current.releaseDate,
+          voteAverage: fresh.voteAverage,
+          overview: fresh.overview,
+        );
+      }
+    });
+  }
+
   Future<void> _runTmdbLookup() async {
     if (_tmdbSelectionLocked) return;
     final q = _title.text.trim();
@@ -242,26 +282,56 @@ class _LogScreenState extends ConsumerState<LogScreen> {
     if (picked != null && mounted) _selectTmdb(picked);
   }
 
-  Future<void> _pickDateTime() async {
+  Future<void> _openPosterPicker() async {
+    final match = _tmdb;
+    if (match == null) return;
+    if (!TmdbService.instance.isConfigured) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('TMDB API key is not configured.')),
+      );
+      return;
+    }
+
+    final picked = await showModalBottomSheet<TmdbPosterOption>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (_) => _PosterLanguageSheet(
+        movieId: match.id,
+        currentPosterPath: match.posterPath,
+      ),
+    );
+    if (picked != null && mounted) {
+      setState(() => _tmdb = match.copyWith(posterPath: picked.posterPath));
+    }
+  }
+
+  Future<void> _pickWatchedDate() async {
     final now = DateTime.now();
-    final initial = _watchedAt ?? now;
+    final initial = _watchedDate ?? now;
     final date = await showDatePicker(
       context: context,
       initialDate: initial,
       firstDate: DateTime(now.year - 10),
       lastDate: DateTime(now.year + 2),
     );
-    if (date == null) return;
-    if (!mounted) return;
+    if (date == null || !mounted) return;
+    setState(() => _watchedDate = date);
+  }
+
+  Future<void> _pickWatchedTime() async {
+    final initial = _watchedTime ?? TimeOfDay.now();
     final time = await showTimePicker(
       context: context,
-      initialTime: TimeOfDay.fromDateTime(initial),
+      initialTime: initial,
     );
-    if (time == null) return;
-    setState(() {
-      _watchedAt =
-          DateTime(date.year, date.month, date.day, time.hour, time.minute);
-    });
+    if (time == null || !mounted) return;
+    setState(() => _watchedTime = time);
+  }
+
+  void _clearWatchedTime() {
+    if (_watchedTime == null) return;
+    setState(() => _watchedTime = null);
   }
 
   Future<void> _save() async {
@@ -276,6 +346,12 @@ class _LogScreenState extends ConsumerState<LogScreen> {
         const SnackBar(
           content: Text('Please look up a TMDB match before saving.'),
         ),
+      );
+      return;
+    }
+    if (_watchedDate == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Watch date is required.')),
       );
       return;
     }
@@ -312,7 +388,8 @@ class _LogScreenState extends ConsumerState<LogScreen> {
         title: _title.text.trim(),
         posterPath: _tmdb!.posterPath,
         releaseYear: releaseYear,
-        watchedAt: _watchedAt,
+        watchedDate: _watchedDate,
+        watchedTime: _watchedTime,
         locationId: locationId,
         house: normalizeHouse(_emptyToNull(_house.text)),
         mySeat: normalizeSeat(_emptyToNull(_mySeat.text)),
@@ -346,8 +423,20 @@ class _LogScreenState extends ConsumerState<LogScreen> {
         await saveLogCompanions(db, savedLog.id!, []);
       }
 
+      ref.invalidate(logsProvider);
+      ref.invalidate(companionSeatsByLogProvider);
+
       if (!mounted) return;
-      Navigator.of(context).pop(true);
+      final logId = savedLog.id!;
+      if (widget.log?.id == null) {
+        Navigator.of(context).pushReplacement(
+          MaterialPageRoute(
+            builder: (_) => LogDetailScreen(logId: logId),
+          ),
+        );
+      } else {
+        Navigator.of(context).pop(true);
+      }
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -364,23 +453,76 @@ class _LogScreenState extends ConsumerState<LogScreen> {
     final name = widget.ocrData?.locationName?.trim();
     if (name == null || name.isEmpty) return;
 
-    final match = locations
-        .where((l) => l.name.toLowerCase() == name.toLowerCase())
-        .firstOrNull;
+    final match = matchLocationByOcrName(name, locations);
     if (match != null) {
       setState(() => _selectedLocation = match);
     } else {
-      // No match — open the add dialog immediately so the user can confirm.
+      // No match — open the add sheet immediately so the user can confirm.
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _openAddLocationDialog(initialName: name);
       });
     }
   }
 
-  Future<void> _openAddLocationDialog({String? initialName}) async {
-    final created = await showDialog<Location>(
+  void _scheduleOcrLocationMatch(List<Location> locations) {
+    if (_ocrLocationMatched || widget.ocrData == null) return;
+    _ocrLocationMatched = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _applyOcrLocationMatch(locations);
+    });
+  }
+
+  Future<void> _pickLocation(List<Location> locations) async {
+    final allLocations = [...locations];
+    if (_selectedLocation != null &&
+        !allLocations.any((l) => l.id == _selectedLocation!.id)) {
+      allLocations.add(_selectedLocation!);
+    }
+    final latestByLocation =
+        latestWatchByLocation(ref.read(logsProvider).value ?? const []);
+    allLocations.sort((a, b) => compareByLastLogged(
+          aLatest: latestByLocation[a.id],
+          bLatest: latestByLocation[b.id],
+          aName: a.name,
+          bName: b.name,
+        ));
+
+    final result = await showModalBottomSheet<Object?>(
       context: context,
-      builder: (_) => _AddLocationDialog(initialName: initialName),
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (ctx) => Padding(
+        padding: EdgeInsets.only(
+          bottom: MediaQuery.viewInsetsOf(ctx).bottom,
+        ),
+        child: _LocationPickerSheet(
+          locations: allLocations,
+          selectedId: _selectedLocation?.id,
+        ),
+      ),
+    );
+    if (!mounted || result == null) return;
+    if (result == _locationPickAddNew) {
+      await _openAddLocationDialog();
+    } else if (result == _locationPickClear) {
+      setState(() => _selectedLocation = null);
+    } else if (result is Location) {
+      setState(() => _selectedLocation = result);
+    }
+  }
+
+  Future<void> _openAddLocationDialog({String? initialName}) async {
+    final created = await showModalBottomSheet<Location>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (ctx) => Padding(
+        padding: EdgeInsets.only(
+          bottom: MediaQuery.viewInsetsOf(ctx).bottom,
+        ),
+        child: EditLocationDialog(initialName: initialName),
+      ),
     );
     if (created != null && mounted) {
       setState(() {
@@ -415,13 +557,10 @@ class _LogScreenState extends ConsumerState<LogScreen> {
     final available =
         all.where((c) => !alreadyAddedIds.contains(c.id)).toList();
 
-    final result = await showDialog<_CompanionEntry>(
-      context: context,
-      builder: (_) => _AddCompanionDialog(
-        companions: available,
-        initialSeat: pending.seat,
-        lockSeat: true,
-      ),
+    final result = await _showCompanionPicker(
+      companions: available,
+      initialSeat: pending.seat,
+      lockSeat: true,
     );
     if (result == null || !mounted) return;
 
@@ -440,14 +579,11 @@ class _LogScreenState extends ConsumerState<LogScreen> {
     final available =
         all.where((c) => !alreadyAddedIds.contains(c.id)).toList();
 
-    final result = await showDialog<_CompanionEntry>(
-      context: context,
-      builder: (_) => _AddCompanionDialog(
-        companions: available,
-        initialSeat: entry.seat,
-        initialSelectedId: entry.existingId,
-        initialNewName: entry.existingId == null ? entry.name : null,
-      ),
+    final result = await _showCompanionPicker(
+      companions: available,
+      initialSeat: entry.seat,
+      initialSelectedId: entry.existingId,
+      initialNewName: entry.existingId == null ? entry.name : null,
     );
     if (result == null || !mounted) return;
     setState(() {
@@ -465,9 +601,8 @@ class _LogScreenState extends ConsumerState<LogScreen> {
     final available =
         all.where((c) => !alreadyAddedIds.contains(c.id)).toList();
 
-    final result = await showDialog<_CompanionEntry>(
-      context: context,
-      builder: (_) => _AddCompanionDialog(companions: available),
+    final result = await _showCompanionPicker(
+      companions: available,
     );
     if (result == null || !mounted) return;
 
@@ -484,28 +619,64 @@ class _LogScreenState extends ConsumerState<LogScreen> {
     setState(() => _companions.add(result));
   }
 
+  Future<_CompanionEntry?> _showCompanionPicker({
+    required List<Companion> companions,
+    String? initialSeat,
+    String? initialSelectedId,
+    String? initialNewName,
+    bool lockSeat = false,
+  }) async {
+    final lastWatched = await ref.read(companionLastWatchedProvider.future);
+    final sorted = [...companions]..sort(
+          (a, b) => compareByLastLogged(
+            aLatest: lastWatched[a.id],
+            bLatest: lastWatched[b.id],
+            aName: a.name,
+            bName: b.name,
+          ),
+        );
+    if (!mounted) return null;
+    return showModalBottomSheet<_CompanionEntry>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (ctx) => Padding(
+        padding: EdgeInsets.only(
+          bottom: MediaQuery.viewInsetsOf(ctx).bottom,
+        ),
+        child: _CompanionPickerSheet(
+          companions: sorted,
+          initialSeat: initialSeat,
+          initialSelectedId: initialSelectedId,
+          initialNewName: initialNewName,
+          lockSeat: lockSeat,
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final locationsAsync = ref.watch(locationsProvider);
 
-    ref.listen(locationsProvider, (_, next) {
-      if (_ocrLocationMatched || widget.ocrData == null) return;
-      next.whenData((locations) {
-        if (_ocrLocationMatched) return;
-        _ocrLocationMatched = true;
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) _applyOcrLocationMatch(locations);
-        });
+    if (widget.ocrData != null && !_ocrLocationMatched) {
+      ref.listen(locationsProvider, (_, next) {
+        next.whenData(_scheduleOcrLocationMatch);
       });
-    });
+      locationsAsync.whenData(_scheduleOcrLocationMatch);
+    }
 
     return Scaffold(
       body: Stack(
         children: [
-          SafeArea(
-            child: ListView(
+          ListView(
+              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
               padding: EdgeInsets.fromLTRB(
-                  16, MediaQuery.of(context).padding.top + 0, 16, 24),
+                16,
+                MediaQuery.paddingOf(context).top + 56,
+                16,
+                scrollBottomInset(context),
+              ),
           children: [
             TextField(
               controller: _title,
@@ -533,7 +704,11 @@ class _LogScreenState extends ConsumerState<LogScreen> {
             else if (_tmdb != null)
               _PosterCard(
                 match: _tmdb!,
+                loadingMetadata: _refreshingTmdbMeta,
                 onChange: _openTmdbPicker,
+                onChangePoster: TmdbService.instance.isConfigured
+                    ? _openPosterPicker
+                    : null,
               )
             else if (_titleText.trim().isNotEmpty &&
                 TmdbService.instance.isConfigured)
@@ -560,70 +735,63 @@ class _LogScreenState extends ConsumerState<LogScreen> {
                 ),
               ),
             const SizedBox(height: 12),
-            // Location: pick existing or add new
+            // Location
             locationsAsync.when(
-              loading: () => const LinearProgressIndicator(),
+              loading: () => const ListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text('Location'),
+                subtitle: Text('Loading…'),
+              ),
               error: (e, _) => Text('Could not load locations: $e'),
-              data: (locations) => Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  DropdownButtonFormField<String?>(
-                    value: _selectedLocation == null
-                        ? null
-                        : (locations.any((l) => l.id == _selectedLocation!.id) ||
-                                (_selectedLocation != null))
-                            ? _selectedLocation!.id
-                            : null,
-                    hint: const Text('No location'),
-                    decoration: const InputDecoration(labelText: 'Location'),
-                    items: [
-                      // Always include the selected location even if it
-                      // hasn't appeared in the provider list yet.
-                      if (_selectedLocation != null &&
-                          !locations.any((l) => l.id == _selectedLocation!.id))
-                        DropdownMenuItem(
-                          value: _selectedLocation!.id,
-                          child: Text(_selectedLocation!.name),
-                        ),
-                      ...locations.map(
-                        (l) => DropdownMenuItem(
-                          value: l.id,
-                          child: Text(l.name),
-                        ),
-                      ),
-                      const DropdownMenuItem(
-                        value: _addNewLocationValue,
-                        child: Text('Add new location…'),
-                      ),
-                    ],
-                    onChanged: (value) {
-                      if (value == _addNewLocationValue) {
-                        _openAddLocationDialog();
-                        return;
-                      }
-                      setState(() {
-                        _selectedLocation = value == null
-                            ? null
-                            : locations.firstWhere((l) => l.id == value);
-                      });
-                    },
+              data: (locations) => ListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Location'),
+                subtitle: Text(
+                  _selectedLocation?.name ?? 'None',
+                  style: TextStyle(
+                    color: _selectedLocation == null
+                        ? Theme.of(context).colorScheme.onSurfaceVariant
+                        : null,
                   ),
-                ],
+                ),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => _pickLocation(locations),
               ),
             ),
             const SizedBox(height: 12),
             // Date & time
             ListTile(
               contentPadding: EdgeInsets.zero,
-              title: const Text('Date & time'),
+              title: const Text('Watch date'),
               subtitle: Text(
-                _watchedAt == null
+                _watchedDate == null
                     ? 'Not set'
-                    : DateFormat('EEE d MMM yyyy · HH:mm')
-                        .format(_watchedAt!),
+                    : DateFormat('d MMM yyyy, EEEE').format(_watchedDate!),
               ),
               trailing: const Icon(Icons.event),
-              onTap: _pickDateTime,
+              onTap: _pickWatchedDate,
+            ),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Watch time'),
+              subtitle: Text(
+                _watchedTime == null
+                    ? 'Optional — not set'
+                    : formatTimeOfDay(_watchedTime!),
+              ),
+              trailing: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (_watchedTime != null)
+                    IconButton(
+                      tooltip: 'Clear time',
+                      icon: const Icon(Icons.clear, size: 20),
+                      onPressed: _clearWatchedTime,
+                    ),
+                  const Icon(Icons.schedule),
+                ],
+              ),
+              onTap: _pickWatchedTime,
             ),
             const SizedBox(height: 12),
             // House
@@ -673,7 +841,7 @@ class _LogScreenState extends ConsumerState<LogScreen> {
             // Rating
             Text('Your rating',
                 style: Theme.of(context).textTheme.titleMedium),
-            _HalfStarRating(
+            HalfStarRating(
               value: _rating,
               onChanged: (v) => setState(() => _rating = v),
             ),
@@ -690,12 +858,22 @@ class _LogScreenState extends ConsumerState<LogScreen> {
             const SizedBox(height: 20),
             // Companions
             Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
               children: [
-                Text('Companions',
-                    style: Theme.of(context).textTheme.titleMedium),
-                const Spacer(),
+                Expanded(
+                  child: Text(
+                    'Companions',
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                ),
                 TextButton.icon(
                   onPressed: _addCompanion,
+                  style: TextButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    padding: const EdgeInsets.symmetric(horizontal: 4),
+                    minimumSize: Size.zero,
+                  ),
                   icon: const Icon(Icons.person_add_outlined, size: 18),
                   label: const Text('Add'),
                 ),
@@ -740,12 +918,11 @@ class _LogScreenState extends ConsumerState<LogScreen> {
             const SizedBox(height: 16),
           ],
         ),
-      ),
           // Back — top left
           Positioned(
             top: MediaQuery.of(context).padding.top + 8,
             left: 12,
-            child: _CircleButton(
+            child: FrostedCircleButton(
               icon: Icons.arrow_back,
               tooltip: 'Back',
               onTap: () => Navigator.of(context).pop(),
@@ -756,51 +933,18 @@ class _LogScreenState extends ConsumerState<LogScreen> {
             top: MediaQuery.of(context).padding.top + 8,
             right: 12,
             child: _saving
-                ? _CircleButton(
+                ? FrostedCircleButton(
                     icon: Icons.hourglass_empty,
                     tooltip: 'Saving…',
                     onTap: () {},
                   )
-                : _CircleButton(
+                : FrostedCircleButton(
                     icon: Icons.check,
                     tooltip: 'Save',
                     onTap: _save,
                   ),
           ),
         ],
-      ),
-    );
-  }
-}
-
-class _CircleButton extends StatelessWidget {
-  const _CircleButton({
-    required this.icon,
-    required this.tooltip,
-    required this.onTap,
-  });
-  final IconData icon;
-  final String tooltip;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    return Tooltip(
-      message: tooltip,
-      child: Material(
-        color: cs.surface.withValues(alpha: 0.92),
-        elevation: 3,
-        shadowColor: Colors.black26,
-        shape: const CircleBorder(),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.all(10),
-            child: Icon(icon, size: 22, color: cs.onSurface),
-          ),
-        ),
       ),
     );
   }
@@ -880,172 +1024,108 @@ class _CompanionChip extends StatelessWidget {
   }
 }
 
-class _AddLocationDialog extends StatefulWidget {
-  const _AddLocationDialog({this.initialName});
+class _LocationPickerSheet extends StatefulWidget {
+  const _LocationPickerSheet({
+    required this.locations,
+    this.selectedId,
+  });
 
-  final String? initialName;
+  final List<Location> locations;
+  final String? selectedId;
 
   @override
-  State<_AddLocationDialog> createState() => _AddLocationDialogState();
+  State<_LocationPickerSheet> createState() => _LocationPickerSheetState();
 }
 
-class _AddLocationDialogState extends State<_AddLocationDialog> {
-  final _nameCtrl = TextEditingController();
-  LocationType _type = LocationType.cinema;
-  String? _placeId;
-  bool _saving = false;
-
-  @override
-  void initState() {
-    super.initState();
-    if (widget.initialName?.isNotEmpty == true) {
-      _nameCtrl.text = widget.initialName!;
-    }
-  }
+class _LocationPickerSheetState extends State<_LocationPickerSheet> {
+  final _searchCtrl = TextEditingController();
 
   @override
   void dispose() {
-    _nameCtrl.dispose();
+    _searchCtrl.dispose();
     super.dispose();
   }
 
-  Future<void> _searchGoogleMaps() async {
-    final result = await showModalBottomSheet<PlaceResult>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      builder: (_) => PlacesPickerSheet(initialQuery: _nameCtrl.text.trim()),
-    );
-    if (result != null && mounted) {
-      setState(() => _placeId = result.placeId);
-    }
-  }
-
-  Future<void> _save() async {
-    final name = _nameCtrl.text.trim();
-    if (name.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Location name is required.')),
-      );
-      return;
-    }
-    setState(() => _saving = true);
-    try {
-      final loc = await createLocation(
-        Supabase.instance.client,
-        name,
-        _type,
-        _placeId,
-      );
-      if (!mounted) return;
-      Navigator.pop(context, loc);
-    } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Could not save location: $e')),
-      );
-    } finally {
-      if (mounted) setState(() => _saving = false);
-    }
+  List<Location> get _filtered {
+    final q = _searchCtrl.text.trim().toLowerCase();
+    if (q.isEmpty) return widget.locations;
+    return widget.locations
+        .where((l) => l.name.toLowerCase().contains(q))
+        .toList();
   }
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
-      title: const Text('New location'),
-      content: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            TextField(
-              controller: _nameCtrl,
-              decoration: const InputDecoration(labelText: 'Name *'),
-              textCapitalization: TextCapitalization.words,
-              autofocus: !PlacesService.instance.isConfigured,
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final filtered = _filtered;
+    final maxH = MediaQuery.sizeOf(context).height * 0.85;
+
+    return ConstrainedBox(
+      constraints: BoxConstraints(maxHeight: maxH),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+            child: ListSearchField(
+              controller: _searchCtrl,
+              hintText: 'Search locations',
+              onChanged: (_) => setState(() {}),
+              onClear: () => setState(_searchCtrl.clear),
             ),
-            const SizedBox(height: 12),
-            DropdownButtonFormField<LocationType>(
-              value: _type,
-              decoration: const InputDecoration(labelText: 'Location type'),
-              items: LocationType.values
-                  .map(
-                    (t) => DropdownMenuItem(
-                      value: t,
-                      child: Text(t.label),
-                    ),
-                  )
-                  .toList(),
-              onChanged: (v) {
-                if (v != null) setState(() => _type = v);
-              },
-            ),
-            const SizedBox(height: 12),
-            if (PlacesService.instance.isConfigured)
-              OutlinedButton.icon(
-                onPressed: _searchGoogleMaps,
-                icon: const Icon(Icons.search),
-                label: Text(
-                  _placeId == null
-                      ? 'Find on Google Maps'
-                      : 'Change Google Maps link',
+          ),
+          Expanded(
+            child: ListView(
+              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+              padding: EdgeInsets.only(
+                left: 4,
+                right: 4,
+                bottom: scrollBottomInset(context),
+              ),
+              children: [
+                ListTile(
+                  dense: true,
+                  leading: const Icon(Icons.block, size: 20),
+                  title: const Text('No location'),
+                  selected: widget.selectedId == null,
+                  onTap: () => Navigator.pop(context, _locationPickClear),
                 ),
-              )
-            else
-              Text(
-                'Add GOOGLE_PLACES_API_KEY to .env to enable Google Maps search.',
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
-                    ),
-              ),
-            if (_placeId != null) ...[
-              const SizedBox(height: 4),
-              Row(
-                children: [
-                  const Icon(Icons.check_circle_outline,
-                      size: 16, color: Colors.green),
-                  const SizedBox(width: 6),
-                  Expanded(
+                ListTile(
+                  dense: true,
+                  leading: const Icon(Icons.add, size: 20),
+                  title: const Text('Add new location…'),
+                  onTap: () => Navigator.pop(context, _locationPickAddNew),
+                ),
+                if (filtered.isEmpty && _searchCtrl.text.trim().isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.all(16),
                     child: Text(
-                      'Linked to Google Maps',
-                      style: Theme.of(context).textTheme.bodySmall,
+                      'No locations match your search.',
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        color: cs.onSurfaceVariant,
+                      ),
                     ),
                   ),
-                  TextButton(
-                    onPressed: () => setState(() => _placeId = null),
-                    style: TextButton.styleFrom(
-                      visualDensity: VisualDensity.compact,
-                    ),
-                    child: const Text('Remove'),
+                for (final loc in filtered)
+                  ListTile(
+                    dense: true,
+                    leading: Icon(loc.icon, size: 20),
+                    title: Text(loc.name),
+                    selected: loc.id == widget.selectedId,
+                    onTap: () => Navigator.pop(context, loc),
                   ),
-                ],
-              ),
-            ],
-          ],
-        ),
+              ],
+            ),
+          ),
+        ],
       ),
-      actions: [
-        TextButton(
-          onPressed: _saving ? null : () => Navigator.pop(context),
-          child: const Text('Cancel'),
-        ),
-        FilledButton(
-          onPressed: _saving ? null : _save,
-          child: _saving
-              ? const SizedBox(
-                  width: 18,
-                  height: 18,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                )
-              : const Text('Save location'),
-        ),
-      ],
     );
   }
 }
 
-class _AddCompanionDialog extends StatefulWidget {
-  const _AddCompanionDialog({
+class _CompanionPickerSheet extends StatefulWidget {
+  const _CompanionPickerSheet({
     required this.companions,
     this.initialSeat,
     this.initialSelectedId,
@@ -1060,14 +1140,13 @@ class _AddCompanionDialog extends StatefulWidget {
   final bool lockSeat;
 
   @override
-  State<_AddCompanionDialog> createState() => _AddCompanionDialogState();
+  State<_CompanionPickerSheet> createState() => _CompanionPickerSheetState();
 }
 
-class _AddCompanionDialogState extends State<_AddCompanionDialog> {
-  static const _addNewValue = '__new__';
-
+class _CompanionPickerSheetState extends State<_CompanionPickerSheet> {
   String? _selectedId;
   bool _showNewName = false;
+  final _searchCtrl = TextEditingController();
   final _newNameCtrl = TextEditingController();
   final _seatCtrl = TextEditingController();
 
@@ -1088,9 +1167,24 @@ class _AddCompanionDialogState extends State<_AddCompanionDialog> {
 
   @override
   void dispose() {
+    _searchCtrl.dispose();
     _newNameCtrl.dispose();
     _seatCtrl.dispose();
     super.dispose();
+  }
+
+  String get _actionLabel => widget.lockSeat
+      ? 'ASSIGN'
+      : (widget.initialSelectedId != null || widget.initialNewName != null)
+          ? 'SAVE'
+          : 'ADD';
+
+  List<Companion> get _filtered {
+    final q = _searchCtrl.text.trim().toLowerCase();
+    if (q.isEmpty) return widget.companions;
+    return widget.companions
+        .where((c) => c.name.toLowerCase().contains(q))
+        .toList();
   }
 
   void _submit() {
@@ -1121,84 +1215,125 @@ class _AddCompanionDialogState extends State<_AddCompanionDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
-      title: Text(widget.lockSeat
-          ? 'Assign companion'
-          : (widget.initialSelectedId != null || widget.initialNewName != null)
-              ? 'Edit companion'
-              : 'Add companion'),
-      content: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            DropdownButtonFormField<String?>(
-              value: _showNewName ? _addNewValue : _selectedId,
-              decoration: const InputDecoration(labelText: 'Companion'),
-              items: [
-                const DropdownMenuItem(
-                  value: null,
-                  child: Text('Select…'),
-                ),
-                ...widget.companions.map(
-                  (c) => DropdownMenuItem(
-                    value: c.id,
-                    child: Text(c.name),
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final filtered = _filtered;
+    final maxH = MediaQuery.sizeOf(context).height * 0.85;
+
+    return ConstrainedBox(
+      constraints: BoxConstraints(maxHeight: maxH),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Expanded(
+            child: ListView(
+              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 0),
+              children: [
+                if (!_showNewName)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: ListSearchField(
+                      controller: _searchCtrl,
+                      hintText: 'Search companions',
+                      onChanged: (_) => setState(() {}),
+                      onClear: () => setState(_searchCtrl.clear),
+                    ),
+                  )
+                else ...[
+                  TextField(
+                    controller: _newNameCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'New name *',
+                      isDense: true,
+                    ),
+                    textCapitalization: TextCapitalization.words,
+                    autofocus: true,
                   ),
-                ),
-                const DropdownMenuItem(
-                  value: _addNewValue,
-                  child: Text('Add new companion…'),
-                ),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton(
+                      onPressed: () => setState(() {
+                        _showNewName = false;
+                        _newNameCtrl.clear();
+                      }),
+                      child: const Text('Choose existing companion'),
+                    ),
+                  ),
+                ],
+                if (!_showNewName) ...[
+                  ListTile(
+                    dense: true,
+                    leading: const Icon(Icons.person_add_outlined, size: 20),
+                    title: const Text('Add new companion…'),
+                    onTap: () => setState(() {
+                      _showNewName = true;
+                      _selectedId = null;
+                      _newNameCtrl.clear();
+                    }),
+                  ),
+                  if (filtered.isEmpty && _searchCtrl.text.trim().isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Text(
+                        'No companions match your search.',
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          color: cs.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                  for (final c in filtered)
+                    ListTile(
+                      dense: true,
+                      leading: const Icon(Icons.person_outline, size: 20),
+                      title: Text(c.name),
+                      selected: _selectedId == c.id,
+                      onTap: () => setState(() {
+                        _showNewName = false;
+                        _selectedId = c.id;
+                        _newNameCtrl.clear();
+                      }),
+                    ),
+                ],
               ],
-              onChanged: (value) {
-                setState(() {
-                  if (value == _addNewValue) {
-                    _showNewName = true;
-                    _selectedId = null;
-                  } else {
-                    _showNewName = false;
-                    _selectedId = value;
-                    _newNameCtrl.clear();
-                  }
-                });
-              },
             ),
-            if (_showNewName) ...[
-              const SizedBox(height: 12),
-              TextField(
-                controller: _newNameCtrl,
-                decoration: const InputDecoration(labelText: 'New name *'),
-                textCapitalization: TextCapitalization.words,
-                autofocus: true,
-              ),
-            ],
-            const SizedBox(height: 12),
-            TextField(
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
+            child: TextField(
               controller: _seatCtrl,
               readOnly: widget.lockSeat,
               decoration: InputDecoration(
                 labelText: 'Seat (optional)',
+                isDense: true,
                 filled: widget.lockSeat,
               ),
             ),
-          ],
-        ),
+          ),
+          Padding(
+            padding: EdgeInsets.fromLTRB(
+              20,
+              12,
+              20,
+              scrollBottomInset(context),
+            ),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                FrostedTextButton(
+                  label: 'CANCEL',
+                  onTap: () => Navigator.pop(context),
+                ),
+                FrostedTextButton(
+                  label: _actionLabel,
+                  accent: true,
+                  onTap: _submit,
+                ),
+              ],
+            ),
+          ),
+        ],
       ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('Cancel'),
-        ),
-        FilledButton(
-          onPressed: _submit,
-          child: Text(widget.lockSeat
-              ? 'Assign'
-              : (widget.initialSelectedId != null || widget.initialNewName != null)
-                  ? 'Save'
-                  : 'Add'),
-        ),
-      ],
     );
   }
 }
@@ -1232,9 +1367,17 @@ class _TmdbSearchPlaceholder extends StatelessWidget {
 }
 
 class _PosterCard extends StatelessWidget {
-  const _PosterCard({required this.match, required this.onChange});
+  const _PosterCard({
+    required this.match,
+    required this.onChange,
+    this.onChangePoster,
+    this.loadingMetadata = false,
+  });
+
   final TmdbMatch match;
   final VoidCallback onChange;
+  final VoidCallback? onChangePoster;
+  final bool loadingMetadata;
 
   @override
   Widget build(BuildContext context) {
@@ -1286,7 +1429,13 @@ class _PosterCard extends StatelessWidget {
                       ],
                     ),
                   ],
-                  if (match.overview?.isNotEmpty == true) ...[
+                  if (loadingMetadata &&
+                      (match.overview == null || match.overview!.isEmpty))
+                    const Padding(
+                      padding: EdgeInsets.only(top: 8),
+                      child: LinearProgressIndicator(minHeight: 2),
+                    )
+                  else if (match.overview?.isNotEmpty == true) ...[
                     const SizedBox(height: 6),
                     Text(
                       match.overview!,
@@ -1296,16 +1445,268 @@ class _PosterCard extends StatelessWidget {
                     ),
                   ],
                   const SizedBox(height: 8),
-                  TextButton.icon(
-                    onPressed: onChange,
-                    icon: const Icon(Icons.swap_horiz, size: 18),
-                    label: const Text('Pick different film'),
+                  Wrap(
+                    spacing: 4,
+                    runSpacing: 0,
+                    children: [
+                      TextButton.icon(
+                        onPressed: onChange,
+                        icon: const Icon(Icons.swap_horiz, size: 18),
+                        label: const Text('Pick different film'),
+                      ),
+                      if (onChangePoster != null)
+                        TextButton.icon(
+                          onPressed: onChangePoster,
+                          icon: const Icon(Icons.image_outlined, size: 18),
+                          label: const Text('Change poster'),
+                        ),
+                    ],
                   ),
                 ],
               ),
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _PosterLanguageSheet extends StatefulWidget {
+  const _PosterLanguageSheet({
+    required this.movieId,
+    this.currentPosterPath,
+  });
+
+  final int movieId;
+  final String? currentPosterPath;
+
+  @override
+  State<_PosterLanguageSheet> createState() => _PosterLanguageSheetState();
+}
+
+class _PosterLanguageSheetState extends State<_PosterLanguageSheet> {
+  List<TmdbPosterOption> _options = [];
+  bool _loading = true;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final options =
+        await TmdbService.instance.posterOptionsForMovie(widget.movieId);
+    if (!mounted) return;
+    setState(() {
+      _options = options;
+      _loading = false;
+      _error = options.isEmpty ? 'No alternate posters found.' : null;
+    });
+  }
+
+  List<({String title, List<TmdbPosterOption> options})> _groupedOptions() {
+    final groups = <String, List<TmdbPosterOption>>{};
+    for (final option in _options) {
+      groups.putIfAbsent(option.groupTitle, () => []).add(option);
+    }
+
+    final order = groups.keys.toList()
+      ..sort((a, b) {
+        final minA = groups[a]!
+            .map((o) => o.sortOrder)
+            .reduce((x, y) => x < y ? x : y);
+        final minB = groups[b]!
+            .map((o) => o.sortOrder)
+            .reduce((x, y) => x < y ? x : y);
+        return minA.compareTo(minB);
+      });
+
+    return [
+      for (final title in order)
+        (
+          title: title,
+          options: groups[title]!
+            ..sort((a, b) => a.sortOrder.compareTo(b.sortOrder)),
+        ),
+    ];
+  }
+
+  Widget _posterTile(TmdbPosterOption option) {
+    final selected = option.posterPath == widget.currentPosterPath;
+    final theme = Theme.of(context);
+    final primary = theme.colorScheme.primary;
+    const radius = 8.0;
+
+    return InkWell(
+      onTap: () => Navigator.pop(context, option),
+      borderRadius: BorderRadius.circular(radius),
+      child: AspectRatio(
+        aspectRatio: 2 / 3,
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(radius),
+            border: selected ? Border.all(color: primary, width: 3) : null,
+            boxShadow: selected
+                ? [
+                    BoxShadow(
+                      color: primary.withValues(alpha: 0.45),
+                      blurRadius: 8,
+                      spreadRadius: 1,
+                    ),
+                  ]
+                : null,
+          ),
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              ClipRRect(
+                borderRadius: BorderRadius.circular(selected ? radius - 3 : radius),
+                child: Image.network(
+                  option.posterUrl(),
+                  fit: BoxFit.cover,
+                ),
+              ),
+              if (selected)
+                Positioned(
+                  top: 6,
+                  right: 6,
+                  child: Container(
+                    padding: const EdgeInsets.all(4),
+                    decoration: BoxDecoration(
+                      color: primary,
+                      shape: BoxShape.circle,
+                      border: Border.all(color: theme.colorScheme.surface, width: 2),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withValues(alpha: 0.4),
+                          blurRadius: 4,
+                          offset: const Offset(0, 1),
+                        ),
+                      ],
+                    ),
+                    child: Icon(
+                      Icons.check,
+                      size: 16,
+                      color: theme.colorScheme.onPrimary,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _posterGrid(List<TmdbPosterOption> options) {
+    const columns = 3;
+    const spacing = 12.0;
+    final rows = <Widget>[];
+
+    for (var i = 0; i < options.length; i += columns) {
+      final rowItems = options.sublist(
+        i,
+        i + columns > options.length ? options.length : i + columns,
+      );
+      rows.add(
+        Padding(
+          padding: EdgeInsets.only(bottom: i + columns < options.length ? spacing : 0),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              for (var j = 0; j < columns; j++) ...[
+                if (j > 0) const SizedBox(width: spacing),
+                Expanded(
+                  child: j < rowItems.length
+                      ? _posterTile(rowItems[j])
+                      : const SizedBox.shrink(),
+                ),
+              ],
+            ],
+          ),
+        ),
+      );
+    }
+
+    return Column(children: rows);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return DraggableScrollableSheet(
+      expand: false,
+      initialChildSize: 0.7,
+      minChildSize: 0.4,
+      maxChildSize: 0.95,
+      builder: (_, scrollCtrl) => Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'Change poster',
+                    style: Theme.of(context).textTheme.titleLarge,
+                  ),
+                ),
+                IconButton(
+                  onPressed: () => Navigator.pop(context),
+                  icon: const Icon(Icons.close),
+                ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: _loading
+                ? const Center(child: CircularProgressIndicator())
+                : _error != null
+                    ? Center(
+                        child: Padding(
+                          padding: const EdgeInsets.all(24),
+                          child: Text(
+                            _error!,
+                            style: Theme.of(context).textTheme.bodyLarge,
+                            textAlign: TextAlign.center,
+                          ),
+                        ),
+                      )
+                    : Builder(
+                        builder: (context) {
+                          final groups = _groupedOptions();
+                          return ListView.builder(
+                            controller: scrollCtrl,
+                            padding:
+                                const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                            itemCount: groups.length,
+                            itemBuilder: (_, i) {
+                              final group = groups[i];
+                              return Padding(
+                                padding:
+                                    EdgeInsets.only(top: i == 0 ? 0 : 20),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      group.title,
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .titleSmall,
+                                    ),
+                                    const SizedBox(height: 10),
+                                    _posterGrid(group.options),
+                                  ],
+                                ),
+                              );
+                            },
+                          );
+                        },
+                      ),
+          ),
+        ],
       ),
     );
   }
@@ -1457,96 +1858,6 @@ class _TmdbPickerSheetState extends State<_TmdbPickerSheet> {
                           );
                         },
                       ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-/// Letterboxd-style 5-star rating with half-star taps (0.5–5).
-class _HalfStarRating extends StatelessWidget {
-  const _HalfStarRating({required this.value, required this.onChanged});
-
-  final double? value;
-  final ValueChanged<double?> onChanged;
-
-  static const _starSize = 40.0;
-
-  void _select(double rating) {
-    onChanged(value == rating ? null : rating);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final starColor = Theme.of(context).colorScheme.primary;
-    return Row(
-      children: [
-        for (var i = 0; i < 5; i++)
-          _HalfStarButton(
-            index: i,
-            rating: value,
-            color: starColor,
-            size: _starSize,
-            onSelect: _select,
-          ),
-        const SizedBox(width: 12),
-        if (value != null)
-          Text(
-            value!.toStringAsFixed(1),
-            style: Theme.of(context).textTheme.titleMedium,
-          ),
-      ],
-    );
-  }
-}
-
-class _HalfStarButton extends StatelessWidget {
-  const _HalfStarButton({
-    required this.index,
-    required this.rating,
-    required this.color,
-    required this.size,
-    required this.onSelect,
-  });
-
-  final int index;
-  final double? rating;
-  final Color color;
-  final double size;
-  final ValueChanged<double> onSelect;
-
-  IconData _icon() {
-    final star = index + 1;
-    if (rating == null || rating! < index + 0.5) return Icons.star_border;
-    if (rating! < star) return Icons.star_half;
-    return Icons.star;
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-      width: size,
-      height: size,
-      child: Stack(
-        alignment: Alignment.center,
-        children: [
-          Icon(_icon(), color: color, size: size * 0.9),
-          Row(
-            children: [
-              Expanded(
-                child: GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: () => onSelect(index + 0.5),
-                ),
-              ),
-              Expanded(
-                child: GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: () => onSelect((index + 1).toDouble()),
-                ),
-              ),
-            ],
           ),
         ],
       ),
