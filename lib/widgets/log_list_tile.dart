@@ -5,6 +5,18 @@ import '../models/log.dart';
 import '../providers/companions_provider.dart';
 import '../utils/watched_when.dart';
 
+/// Which metadata [LogListTile] shows under the title.
+enum LogListTileMode {
+  /// Calendar list / day sheet: watch time only (date is in the section header).
+  calendar,
+
+  /// Location detail: date+time, house, my seat, companion seats when present.
+  locationDetail,
+
+  /// Companion detail: date+time only.
+  companionDetail,
+}
+
 /// Shared list-tile for displaying a [Log] row in location / calendar /
 /// companion detail screens.
 class LogListTile extends ConsumerWidget {
@@ -12,27 +24,30 @@ class LogListTile extends ConsumerWidget {
     super.key,
     required this.log,
     required this.onTap,
-    this.showDate = true,
-    this.showTime = false,
-    this.showSeats = true,
+    this.mode = LogListTileMode.locationDetail,
     this.contentPadding =
         const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
   });
 
   final Log log;
   final VoidCallback onTap;
-  final bool showDate;
-  final bool showTime;
-  final bool showSeats;
+  final LogListTileMode mode;
   final EdgeInsetsGeometry contentPadding;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
-    final dateFmt = log.watchedDate == null
-        ? null
-        : formatWatchedWhen(log, uppercase: true);
+
+    final showSeats = mode == LogListTileMode.locationDetail;
+    final whenLabel = switch (mode) {
+      LogListTileMode.calendar => formatWatchedTime(log),
+      LogListTileMode.locationDetail ||
+      LogListTileMode.companionDetail =>
+        log.watchedDate == null
+            ? null
+            : formatWatchedWhen(log, uppercase: true),
+    };
 
     final companionSeats = !showSeats || log.id == null
         ? const <String>[]
@@ -40,8 +55,6 @@ class LogListTile extends ConsumerWidget {
             const <String>[];
     final companionSeatsLabel =
         companionSeats.isEmpty ? null : companionSeats.join(', ');
-
-    final timeLabel = showTime ? formatWatchedTime(log) : null;
 
     final hasHouseSeat = showSeats &&
         (log.house?.isNotEmpty == true ||
@@ -54,7 +67,7 @@ class LogListTile extends ConsumerWidget {
           ? ClipRRect(
               borderRadius: BorderRadius.circular(4),
               child: Image.network(
-                'https://image.tmdb.org/t/p/w92${log.posterPath}',
+                'https://image.tmdb.org/t/p/w154${log.posterPath}',
                 width: 36,
                 fit: BoxFit.cover,
                 errorBuilder: (_, __, ___) =>
@@ -70,23 +83,16 @@ class LogListTile extends ConsumerWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (showDate && dateFmt != null)
+          if (whenLabel != null)
             Text(
-              dateFmt,
+              whenLabel,
               style: theme.textTheme.bodySmall?.copyWith(
                 fontSize: 10,
                 fontWeight: FontWeight.w600,
                 letterSpacing: 0.8,
-              ),
-            ),
-          if (timeLabel != null)
-            Text(
-              timeLabel,
-              style: theme.textTheme.bodySmall?.copyWith(
-                fontSize: 10,
-                fontWeight: FontWeight.w600,
-                letterSpacing: 0.8,
-                color: cs.onSurfaceVariant,
+                color: mode == LogListTileMode.calendar
+                    ? cs.onSurfaceVariant
+                    : null,
               ),
             ),
           if (hasHouseSeat)

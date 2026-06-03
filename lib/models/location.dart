@@ -40,6 +40,7 @@ class Location {
     this.latitude,
     this.longitude,
     this.notes,
+    this.imageUrl,
     this.createdAt,
   });
 
@@ -50,6 +51,7 @@ class Location {
   final double? latitude;
   final double? longitude;
   final String? notes;
+  final String? imageUrl;
   final DateTime? createdAt;
 
   bool get hasCoordinates => latitude != null && longitude != null;
@@ -69,6 +71,7 @@ class Location {
         if (latitude != null) 'latitude': latitude,
         if (longitude != null) 'longitude': longitude,
         if (notes != null && notes!.isNotEmpty) 'notes': notes,
+        if (imageUrl != null) 'image_url': imageUrl,
       };
 
   factory Location.fromJson(Map<String, dynamic> json) => Location(
@@ -79,6 +82,7 @@ class Location {
         latitude: (json['latitude'] as num?)?.toDouble(),
         longitude: (json['longitude'] as num?)?.toDouble(),
         notes: json['notes'] as String?,
+        imageUrl: json['image_url'] as String?,
         createdAt: json['created_at'] != null
             ? DateTime.tryParse(json['created_at'] as String)
             : null,
@@ -92,6 +96,7 @@ class Location {
     double? latitude,
     double? longitude,
     Object? notes = _unset,
+    Object? imageUrl = _unset,
   }) =>
       Location(
         id: id ?? this.id,
@@ -101,6 +106,7 @@ class Location {
         latitude: latitude ?? this.latitude,
         longitude: longitude ?? this.longitude,
         notes: identical(notes, _unset) ? this.notes : notes as String?,
+        imageUrl: identical(imageUrl, _unset) ? this.imageUrl : imageUrl as String?,
         createdAt: createdAt,
       );
 }

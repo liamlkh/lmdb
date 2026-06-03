@@ -52,13 +52,6 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
     return 'Sign in with biometrics';
   }
 
-  IconData get _biometricIcon {
-    if (_biometricTypes.contains(BiometricType.face)) {
-      return Icons.face_rounded;
-    }
-    return Icons.fingerprint;
-  }
-
   @override
   void dispose() {
     _emailCtrl.dispose();
@@ -155,7 +148,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Text(
-                  'lmdb',
+                  'LMDb',
                   textAlign: TextAlign.center,
                   style: theme.textTheme.displayMedium?.copyWith(
                     fontWeight: FontWeight.w800,
@@ -173,14 +166,13 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
                 ),
                 if (_biometricsAvailable) ...[
                   const SizedBox(height: 48),
-                  OutlinedButton.icon(
+                  OutlinedButton(
                     onPressed: isLoading ? null : _signInWithBiometrics,
                     style: OutlinedButton.styleFrom(
                       minimumSize: const Size.fromHeight(52),
                       side: BorderSide(color: theme.colorScheme.outline),
                     ),
-                    icon: Icon(_biometricIcon),
-                    label: Text(_biometricLabel),
+                    child: Text(_biometricLabel),
                   ),
                   if (!_hasSavedCredentials) ...[
                     const SizedBox(height: 8),

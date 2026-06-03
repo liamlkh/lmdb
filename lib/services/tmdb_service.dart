@@ -268,6 +268,25 @@ class TmdbService {
     return results.isEmpty ? null : results.first;
   }
 
+  /// Fetches the IMDb ID (e.g. `tt0133093`) for a TMDB movie, if known.
+  Future<String?> fetchImdbId(int tmdbId) async {
+    final key = _apiKey;
+    if (key == null) return null;
+    final uri = Uri.parse('$_base/movie/$tmdbId/external_ids').replace(
+      queryParameters: {'api_key': key},
+    );
+    try {
+      final res = await http.get(uri).timeout(_timeout);
+      if (res.statusCode != 200) return null;
+      final body = jsonDecode(res.body) as Map<String, dynamic>;
+      final imdbId = body['imdb_id'] as String?;
+      if (imdbId == null || imdbId.isEmpty) return null;
+      return imdbId;
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// Fetches localized movie metadata (overview, rating, etc.) by TMDB id.
   Future<TmdbMatch?> fetchMovie(int id, {String? language}) async {
     final key = _apiKey;

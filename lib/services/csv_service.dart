@@ -63,7 +63,7 @@ class CsvService {
     final file = await exportToFile(logs);
     await Share.shareXFiles(
       [XFile(file.path, mimeType: 'text/csv')],
-      subject: 'lmdb — log export',
+      subject: 'LMDb — log export',
     );
   }
 }

@@ -8,6 +8,125 @@ import '../utils/scroll_insets.dart';
 import 'frosted_circle_button.dart';
 import 'places_picker_sheet.dart';
 
+/// Horizontal strip of place photos the user can choose from.
+class _PhotoPicker extends StatelessWidget {
+  const _PhotoPicker({
+    required this.options,
+    required this.selected,
+    required this.loading,
+    required this.onSelect,
+  });
+
+  final List<String> options;
+  final String? selected;
+  final bool loading;
+  final ValueChanged<String?> onSelect;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+
+    if (loading) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        child: Row(
+          children: [
+            const SizedBox(
+              width: 16,
+              height: 16,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            ),
+            const SizedBox(width: 8),
+            Text(
+              'Loading photos…',
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: cs.onSurfaceVariant,
+                  ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    if (options.isEmpty) return const SizedBox.shrink();
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          'Cover photo',
+          style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                color: cs.onSurfaceVariant,
+              ),
+        ),
+        const SizedBox(height: 6),
+        SizedBox(
+          height: 140,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            itemCount: options.length + 1, // +1 for "none" tile
+            separatorBuilder: (_, __) => const SizedBox(width: 8),
+            itemBuilder: (context, i) {
+              if (i == 0) {
+                // "No photo" tile
+                final isSelected = selected == null;
+                return GestureDetector(
+                  onTap: () => onSelect(null),
+                  child: Container(
+                    width: 100,
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                        color: isSelected ? cs.primary : cs.outlineVariant,
+                        width: isSelected ? 2 : 1,
+                      ),
+                      color: cs.surfaceContainerHighest,
+                    ),
+                    child: Icon(
+                      Icons.hide_image_outlined,
+                      size: 32,
+                      color: isSelected
+                          ? cs.primary
+                          : cs.onSurfaceVariant.withValues(alpha: 0.5),
+                    ),
+                  ),
+                );
+              }
+              final url = options[i - 1];
+              final isSelected = selected == url;
+              return GestureDetector(
+                onTap: () => onSelect(url),
+                child: Container(
+                  width: 140,
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(
+                      color: isSelected ? cs.primary : Colors.transparent,
+                      width: 2.5,
+                    ),
+                  ),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(8),
+                    child: Image.network(
+                      url,
+                      fit: BoxFit.cover,
+                      loadingBuilder: (_, child, progress) => progress == null
+                          ? child
+                          : Container(color: cs.surfaceContainerHighest),
+                      errorBuilder: (_, __, ___) =>
+                          Container(color: cs.surfaceContainerHighest),
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  }
+}
+
 class EditLocationDialog extends StatefulWidget {
   /// Pass [location] to edit an existing one; leave null to create a new one.
   const EditLocationDialog({super.key, this.location, this.initialName});
@@ -25,6 +144,9 @@ class _EditLocationDialogState extends State<EditLocationDialog> {
   String? _placeId;
   double? _latitude;
   double? _longitude;
+  String? _imageUrl;
+  List<String> _photoOptions = const [];
+  bool _photosLoading = false;
   bool _saving = false;
 
   bool get _isNew => widget.location == null;
@@ -40,6 +162,19 @@ class _EditLocationDialogState extends State<EditLocationDialog> {
     _placeId = widget.location?.googlePlaceId;
     _latitude = widget.location?.latitude;
     _longitude = widget.location?.longitude;
+    _imageUrl = widget.location?.imageUrl;
+    // Pre-load photos when editing an existing linked location.
+    if (_placeId != null) _loadPhotos(_placeId!);
+  }
+
+  Future<void> _loadPhotos(String placeId) async {
+    setState(() => _photosLoading = true);
+    final urls = await PlacesService.instance.fetchPhotoUrls(placeId);
+    if (!mounted) return;
+    setState(() {
+      _photoOptions = urls;
+      _photosLoading = false;
+    });
   }
 
   @override
@@ -61,6 +196,9 @@ class _EditLocationDialogState extends State<EditLocationDialog> {
         _placeId = result.placeId;
         _latitude = result.latitude;
         _longitude = result.longitude;
+        // Clear previous image when re-linking.
+        _imageUrl = null;
+        _photoOptions = const [];
       });
       if (_latitude == null || _longitude == null) {
         final coords =
@@ -71,6 +209,7 @@ class _EditLocationDialogState extends State<EditLocationDialog> {
           _longitude = coords.longitude;
         });
       }
+      _loadPhotos(result.placeId);
     }
   }
 
@@ -108,6 +247,7 @@ class _EditLocationDialogState extends State<EditLocationDialog> {
           notes: notes.isEmpty ? null : notes,
           latitude: latitude,
           longitude: longitude,
+          imageUrl: _type == LocationType.flight ? null : _imageUrl,
         );
       } else {
         result = await updateLocation(
@@ -120,6 +260,7 @@ class _EditLocationDialogState extends State<EditLocationDialog> {
             latitude: _type == LocationType.flight ? null : latitude,
             longitude: _type == LocationType.flight ? null : longitude,
             notes: notes.isEmpty ? null : notes,
+            imageUrl: _type == LocationType.flight ? null : _imageUrl,
           ),
         );
       }
@@ -234,6 +375,8 @@ class _EditLocationDialogState extends State<EditLocationDialog> {
                             _placeId = null;
                             _latitude = null;
                             _longitude = null;
+                            _imageUrl = null;
+                            _photoOptions = const [];
                           }),
                           style: TextButton.styleFrom(
                             visualDensity: VisualDensity.compact,
@@ -241,6 +384,13 @@ class _EditLocationDialogState extends State<EditLocationDialog> {
                           child: const Text('Remove'),
                         ),
                       ],
+                    ),
+                    const SizedBox(height: 8),
+                    _PhotoPicker(
+                      options: _photoOptions,
+                      selected: _imageUrl,
+                      loading: _photosLoading,
+                      onSelect: (url) => setState(() => _imageUrl = url),
                     ),
                   ],
                 ],

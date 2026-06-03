@@ -143,3 +143,20 @@ String formatTimeOfDay(TimeOfDay time) {
   if (!hasTime) return (date: date, time: null);
   return (date: date, time: TimeOfDay.fromDateTime(parsed));
 }
+
+/// Average of non-null log ratings, or null when none are rated.
+double? averageLogRating(Iterable<Log> logs) {
+  var sum = 0.0;
+  var count = 0;
+  for (final log in logs) {
+    final rating = log.rating;
+    if (rating == null) continue;
+    sum += rating;
+    count++;
+  }
+  return count == 0 ? null : sum / count;
+}
+
+/// Display text for [averageLogRating], e.g. `4.2` or `—`.
+String formatAverageRating(double? average) =>
+    average == null ? '—' : average.toStringAsFixed(1);

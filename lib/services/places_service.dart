@@ -213,6 +213,54 @@ class PlacesService {
     }
   }
 
+  /// Returns up to [maxCount] resolved photo URLs for a place.
+  /// The Places API returns at most 10 photos; pass maxCount = 10 to get all.
+  /// Returns an empty list if no API key, no photos, or fetch fails.
+  Future<List<String>> fetchPhotoUrls(
+    String placeId, {
+    int maxCount = 10,
+    int maxWidth = 800,
+  }) async {
+    final key = _apiKey;
+    if (key == null) return const [];
+    try {
+      final details = await _fetchPlaceDetails(placeId, key);
+      if (details == null || details.photos.isEmpty) return const [];
+      final refs = details.photos
+          .take(maxCount)
+          .map((p) => p['photo_reference'] as String?)
+          .whereType<String>()
+          .toList();
+
+      // Resolve all photo redirects in parallel for faster loading.
+      Future<String> resolve(String ref) async {
+        final apiUrl = Uri.parse('$_base/photo').replace(
+          queryParameters: {
+            'maxwidth': '$maxWidth',
+            'photo_reference': ref,
+            'key': key,
+          },
+        );
+        try {
+          final res =
+              await http.get(apiUrl).timeout(const Duration(seconds: 12));
+          if (res.statusCode == 200) {
+            return res.request?.url.toString() ?? apiUrl.toString();
+          }
+        } catch (_) {}
+        return apiUrl.toString();
+      }
+
+      final results = await Future.wait(
+        refs.map(resolve),
+        eagerError: false,
+      );
+      return results;
+    } catch (_) {
+      return const [];
+    }
+  }
+
   /// Resolves the Places photo redirect to a direct image URL.
   Future<String?> _photoUrlFromDetails(
     _PlaceDetails details,
@@ -263,15 +311,87 @@ class PlacesService {
     ).toString();
   }
 
-  /// Venue and address search via Places Autocomplete, with Geocoding fallback
-  /// when autocomplete returns nothing (e.g. a street address with no listing).
+  /// Venue and address search via Places Autocomplete plus Text Search (which
+  /// includes permanently closed businesses), with Geocoding fallback when both
+  /// return nothing (e.g. a street address with no listing).
   Future<List<PlaceResult>> search(String input) async {
     final trimmed = input.trim();
     if (trimmed.isEmpty) return const [];
 
-    final autocompleteResults = await autocomplete(trimmed);
-    if (autocompleteResults.isNotEmpty) return autocompleteResults;
+    final results = await Future.wait([
+      autocomplete(trimmed),
+      textSearch(trimmed),
+    ]);
+    final merged = _mergePlaceResults([...results[0], ...results[1]]);
+    if (merged.isNotEmpty) return merged;
     return geocode(trimmed);
+  }
+
+  List<PlaceResult> _mergePlaceResults(List<PlaceResult> items) {
+    final seen = <String>{};
+    final out = <PlaceResult>[];
+    for (final item in items) {
+      if (seen.add(item.placeId)) out.add(item);
+    }
+    return out;
+  }
+
+  String _displayName(String name, String? businessStatus) {
+    switch (businessStatus) {
+      case 'CLOSED_PERMANENTLY':
+        return '$name (Closed)';
+      case 'CLOSED_TEMPORARILY':
+        return '$name (Temporarily closed)';
+      default:
+        return name;
+    }
+  }
+
+  /// Finds venues by name, including businesses marked closed in Google Maps.
+  Future<List<PlaceResult>> textSearch(String input) async {
+    final key = _apiKey;
+    if (key == null || input.trim().isEmpty) return const [];
+
+    final uri = Uri.parse(
+      '$_base/textsearch/json'
+      '?query=${Uri.encodeQueryComponent(input)}'
+      '&key=$key',
+    );
+
+    try {
+      final res = await http.get(uri).timeout(const Duration(seconds: 8));
+      if (res.statusCode != 200) return const [];
+      final body = jsonDecode(res.body) as Map<String, dynamic>;
+      if (body['status'] != 'OK' && body['status'] != 'ZERO_RESULTS') {
+        return const [];
+      }
+      final results = (body['results'] as List? ?? const [])
+          .cast<Map<String, dynamic>>();
+      return results.map((r) {
+        final placeId = r['place_id'] as String? ?? '';
+        if (placeId.isEmpty) return null;
+        final rawName = r['name'] as String? ?? '';
+        final status = r['business_status'] as String?;
+        final formatted = r['formatted_address'] as String? ?? '';
+        final loc =
+            (r['geometry'] as Map<String, dynamic>?)?['location']
+                as Map<String, dynamic>?;
+        final lat = (loc?['lat'] as num?)?.toDouble();
+        final lng = (loc?['lng'] as num?)?.toDouble();
+        return PlaceResult(
+          placeId: placeId,
+          name: _displayName(
+            rawName.isNotEmpty ? rawName : formatted,
+            status,
+          ),
+          address: formatted,
+          latitude: lat,
+          longitude: lng,
+        );
+      }).whereType<PlaceResult>().toList();
+    } catch (_) {
+      return const [];
+    }
   }
 
   Future<List<PlaceResult>> autocomplete(String input) async {

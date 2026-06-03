@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart'
     show defaultTargetPlatform, kIsWeb, TargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:gradient_blur/gradient_blur.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -21,6 +22,7 @@ import '../widgets/edit_location_dialog.dart';
 import '../widgets/expandable_floating_search.dart';
 import '../widgets/frosted_circle_button.dart';
 import '../widgets/half_star_rating.dart';
+import '../widgets/list_search_field.dart';
 import '../widgets/log_list_tile.dart';
 import '../widgets/locations_map_view.dart';
 import 'companion_detail_screen.dart';
@@ -30,9 +32,6 @@ import 'log_screen.dart';
 
 String _formatHomeDateHeader(DateTime day) =>
     DateFormat('d MMM yyyy, EEE').format(day).toUpperCase();
-
-String _formatHomeDateCard(DateTime day) =>
-    DateFormat('d MMM yyyy').format(day).toUpperCase();
 
 const _homeHeaderInset = 58.0;
 
@@ -60,6 +59,7 @@ class _LogFilterCriteria {
     this.to,
     this.house,
     this.seat,
+    this.locationType,
     this.locationId,
     this.releaseYearFrom,
     this.releaseYearTo,
@@ -67,13 +67,13 @@ class _LogFilterCriteria {
     this.maxRating,
     this.soloOnly = false,
     this.companionId,
-    this.titleQuery,
   });
 
   final DateTime? from;
   final DateTime? to;
   final String? house;
   final String? seat;
+  final LocationType? locationType;
   final String? locationId;
   final int? releaseYearFrom;
   final int? releaseYearTo;
@@ -81,21 +81,20 @@ class _LogFilterCriteria {
   final double? maxRating;
   final bool soloOnly;
   final String? companionId;
-  final String? titleQuery;
 
   bool get isActive =>
       from != null ||
       to != null ||
       house != null ||
       seat != null ||
+      locationType != null ||
       locationId != null ||
       releaseYearFrom != null ||
       releaseYearTo != null ||
       minRating != null ||
       maxRating != null ||
       soloOnly ||
-      companionId != null ||
-      (titleQuery?.trim().isNotEmpty ?? false);
+      companionId != null;
 }
 
 enum _LogSortOption {
@@ -122,10 +121,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   final _logsScrollController = ScrollController();
   final _locationsScrollController = ScrollController();
   final _companionsScrollController = ScrollController();
+  final _logSearchCtrl = TextEditingController();
   final _locationSearchCtrl = TextEditingController();
   final _companionSearchCtrl = TextEditingController();
+  final _logSearchFocus = FocusNode();
   final _locationSearchFocus = FocusNode();
   final _companionSearchFocus = FocusNode();
+  bool _logsSearchExpanded = false;
   bool _locationsSearchExpanded = false;
   bool _companionsSearchExpanded = false;
 
@@ -170,12 +172,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   }
 
   List<Log> _applyLogFilters(List<Log> logs) {
-    if (!_hasActiveFilters) return logs;
+    final titleQ = _logSearchCtrl.text.trim();
+    final hasTitleFilter = titleQ.isNotEmpty;
+    if (!_hasActiveFilters && !hasTitleFilter) return logs;
     final f = _filters;
     return logs.where((l) {
-      final titleQ = f.titleQuery?.trim();
-      if (titleQ != null &&
-          titleQ.isNotEmpty &&
+      if (hasTitleFilter &&
           !l.title.toLowerCase().contains(titleQ.toLowerCase())) {
         return false;
       }
@@ -191,6 +193,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           final to = DateTime(f.to!.year, f.to!.month, f.to!.day);
           if (dayOnly.isAfter(to)) return false;
         }
+      }
+      if (f.locationType != null) {
+        final allLocs = ref.read(locationsProvider).value ?? const [];
+        final loc = allLocs.where((loc) => loc.id == l.locationId).firstOrNull;
+        if (loc?.type != f.locationType) return false;
       }
       if (f.locationId != null && l.locationId != f.locationId) return false;
       if (f.house != null && l.house != f.house) return false;
@@ -311,9 +318,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     );
     if (selected != null && selected != _logSort && mounted) {
       setState(() => _logSort = selected);
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _scrollListToTop(_logsScrollController);
-      });
+      _scrollListToTop(_logsScrollController);
     }
   }
 
@@ -359,6 +364,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     if (_filters.soloOnly || _filters.companionId != null) {
       _ensureCompanionIndex();
     }
+    _logSearchFocus.addListener(() {
+      if (!_logSearchFocus.hasFocus && _logsSearchExpanded) {
+        setState(() => _logsSearchExpanded = false);
+      }
+    });
     _locationSearchFocus.addListener(() {
       if (!_locationSearchFocus.hasFocus && _locationsSearchExpanded) {
         setState(() => _locationsSearchExpanded = false);
@@ -376,11 +386,34 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     _logsScrollController.dispose();
     _locationsScrollController.dispose();
     _companionsScrollController.dispose();
+    _logSearchCtrl.dispose();
     _locationSearchCtrl.dispose();
     _companionSearchCtrl.dispose();
+    _logSearchFocus.dispose();
     _locationSearchFocus.dispose();
     _companionSearchFocus.dispose();
     super.dispose();
+  }
+
+  void _expandLogSearch() {
+    setState(() => _logsSearchExpanded = true);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _logSearchFocus.requestFocus();
+    });
+  }
+
+  void _collapseLogSearch() {
+    setState(() => _logsSearchExpanded = false);
+    _logSearchFocus.unfocus();
+  }
+
+  void _onLogSearchChanged(String _) {
+    _scrollListToTop(_logsScrollController);
+  }
+
+  void _clearLogSearch() {
+    _logSearchCtrl.clear();
+    _scrollListToTop(_logsScrollController);
   }
 
   void _expandLocationSearch() {
@@ -427,13 +460,22 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     _scrollListToTop(_companionsScrollController);
   }
 
+  static const _scrollToTopMaxAttempts = 30;
+
   void _scrollListToTop(ScrollController controller) {
-    if (!controller.hasClients) return;
-    controller.animateTo(
-      0,
-      duration: const Duration(milliseconds: 250),
-      curve: Curves.easeOutCubic,
-    );
+    void attempt(int tries) {
+      if (!mounted) return;
+      if (controller.hasClients) {
+        final position = controller.position;
+        if (position.pixels <= position.minScrollExtent) return;
+        position.jumpTo(position.minScrollExtent);
+        return;
+      }
+      if (tries >= _scrollToTopMaxAttempts) return;
+      WidgetsBinding.instance.addPostFrameCallback((_) => attempt(tries + 1));
+    }
+
+    attempt(0);
   }
 
   void _openDrawer() => _scaffoldKey.currentState?.openDrawer();
@@ -658,9 +700,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     );
     if (selected != null && selected != _locationSort && mounted) {
       setState(() => _locationSort = selected);
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _scrollListToTop(_locationsScrollController);
-      });
+      _scrollListToTop(_locationsScrollController);
     }
   }
 
@@ -733,7 +773,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   Future<void> _openLog(Log l) async {
     await Navigator.of(context).push(
       MaterialPageRoute(
-        builder: (_) => LogDetailScreen(logId: l.id!),
+        builder: (_) => LogDetailScreen(
+          logId: l.id!,
+          posterPath: l.posterPath,
+        ),
       ),
     );
     ref.invalidate(logsProvider);
@@ -774,32 +817,57 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         footer: SafeArea(
           top: false,
           child: ListTile(
-            leading: const Icon(Icons.logout),
+            dense: true,
+            visualDensity: VisualDensity.compact,
+            contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
+            leading: const Icon(Icons.logout, size: 20),
             title: const Text(
               'SIGN OUT',
-              style: TextStyle(fontWeight: FontWeight.w700, letterSpacing: 1.5),
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+                letterSpacing: 1.2,
+              ),
             ),
             onTap: _signOutFromDrawer,
           ),
         ),
         children: const [
           NavigationDrawerDestination(
-            icon: Icon(Icons.movie_outlined),
-            selectedIcon: Icon(Icons.movie),
-            label: Text('LOGS',
-                style: TextStyle(fontWeight: FontWeight.w700, letterSpacing: 1.5)),
+            icon: Icon(Icons.movie_outlined, size: 22),
+            selectedIcon: Icon(Icons.movie, size: 22),
+            label: Text(
+              'LOGS',
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+                letterSpacing: 1.2,
+              ),
+            ),
           ),
           NavigationDrawerDestination(
-            icon: Icon(Icons.place_outlined),
-            selectedIcon: Icon(Icons.place),
-            label: Text('LOCATIONS',
-                style: TextStyle(fontWeight: FontWeight.w700, letterSpacing: 1.5)),
+            icon: Icon(Icons.place_outlined, size: 22),
+            selectedIcon: Icon(Icons.place, size: 22),
+            label: Text(
+              'LOCATIONS',
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+                letterSpacing: 1.2,
+              ),
+            ),
           ),
           NavigationDrawerDestination(
-            icon: Icon(Icons.people_outline),
-            selectedIcon: Icon(Icons.people),
-            label: Text('COMPANIONS',
-                style: TextStyle(fontWeight: FontWeight.w700, letterSpacing: 1.5)),
+            icon: Icon(Icons.people_outline, size: 22),
+            selectedIcon: Icon(Icons.people, size: 22),
+            label: Text(
+              'COMPANIONS',
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+                letterSpacing: 1.2,
+              ),
+            ),
           ),
         ],
       ),
@@ -821,11 +889,17 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       clipBehavior: Clip.none,
       children: [
         Positioned.fill(
-          child: SafeArea(
-            bottom: false,
-            child: _showCalendar
-                ? _buildCalendarView(logsAsync)
-                : _buildListView(logsAsync),
+          child: _showCalendar
+              ? _buildCalendarView(logsAsync, scaffoldCtx)
+              : _buildListView(logsAsync, scaffoldCtx),
+        ),
+        // Blur + fade gradient under the status bar / buttons
+        Positioned(
+          top: 0,
+          left: 0,
+          right: 0,
+          child: _TopBlurGradient(
+            height: MediaQuery.of(scaffoldCtx).padding.top + _homeHeaderInset + 32,
           ),
         ),
         // Floating menu button — top left
@@ -838,41 +912,84 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             onTap: _openDrawer,
           ),
         ),
-        // Filter + calendar/list toggle — top right
+        // Search, sort, filter, calendar — top right
         Positioned(
           top: MediaQuery.of(scaffoldCtx).padding.top + 8,
+          left: 56,
           right: 12,
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (!_showCalendar) ...[
-                Builder(
-                  builder: (sortCtx) => FrostedCircleButton(
-                    icon: Icons.sort,
-                    tooltip: 'Sort logs',
-                    active: _logSort != _LogSortOption.watchedDesc,
-                    onTap: () => _showLogSortMenu(sortCtx),
-                  ),
-                ),
-                const SizedBox(width: 8),
-              ],
-              FrostedCircleButton(
-                icon: _hasActiveFilters
-                    ? Icons.filter_alt
-                    : Icons.filter_list,
-                tooltip: 'Filter logs',
-                active: _hasActiveFilters,
-                onTap: _showLogFilterSheet,
+          child: LayoutBuilder(
+            builder: (context, constraints) => Align(
+              alignment: Alignment.centerRight,
+              child: AnimatedSize(
+                duration: const Duration(milliseconds: 220),
+                curve: Curves.easeOutCubic,
+                alignment: Alignment.centerRight,
+                clipBehavior: Clip.none,
+                child: _logsSearchExpanded
+                    ? SizedBox(
+                        width: constraints.maxWidth,
+                        child: ExpandableFloatingSearchBar(
+                          controller: _logSearchCtrl,
+                          focusNode: _logSearchFocus,
+                          hintText: 'Search logs',
+                          blurBackground: false,
+                          onChanged: _onLogSearchChanged,
+                          onClose: _collapseLogSearch,
+                          onClear: _clearLogSearch,
+                        ),
+                      )
+                    : Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          ListenableBuilder(
+                            listenable: _logSearchCtrl,
+                            builder: (_, __) => FrostedCircleButton(
+                              icon: Icons.search,
+                              tooltip: 'Search logs',
+                              active: _logSearchCtrl.text.isNotEmpty,
+                              blurBackground: false,
+                              onTap: _expandLogSearch,
+                            ),
+                          ),
+                          if (!_showCalendar) ...[
+                            const SizedBox(width: 8),
+                            Builder(
+                              builder: (sortCtx) => FrostedCircleButton(
+                                icon: Icons.sort,
+                                tooltip: 'Sort logs',
+                                active:
+                                    _logSort != _LogSortOption.watchedDesc,
+                                blurBackground: false,
+                                onTap: () => _showLogSortMenu(sortCtx),
+                              ),
+                            ),
+                          ],
+                          const SizedBox(width: 8),
+                          FrostedCircleButton(
+                            icon: _hasActiveFilters
+                                ? Icons.filter_alt
+                                : Icons.filter_list,
+                            tooltip: 'Filter logs',
+                            active: _hasActiveFilters,
+                            blurBackground: false,
+                            onTap: _showLogFilterSheet,
+                          ),
+                          const SizedBox(width: 8),
+                          FrostedCircleButton(
+                            icon: _showCalendar
+                                ? Icons.list_rounded
+                                : Icons.calendar_month_outlined,
+                            tooltip: _showCalendar
+                                ? 'List view'
+                                : 'Calendar view',
+                            blurBackground: false,
+                            onTap: () =>
+                                setState(() => _showCalendar = !_showCalendar),
+                          ),
+                        ],
+                      ),
               ),
-              const SizedBox(width: 8),
-              FrostedCircleButton(
-                icon: _showCalendar
-                    ? Icons.list_rounded
-                    : Icons.calendar_month_outlined,
-                tooltip: _showCalendar ? 'List view' : 'Calendar view',
-                onTap: () => setState(() => _showCalendar = !_showCalendar),
-              ),
-            ],
+            ),
           ),
         ),
         // Add log bar — bottom
@@ -1004,13 +1121,19 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       clipBehavior: Clip.none,
       children: [
         Positioned.fill(
-          child: SafeArea(
-            bottom: false,
-            child: _CompanionsTab(
-              topPadding: _homeHeaderInset,
-              scrollController: _companionsScrollController,
-              searchQuery: _companionSearchCtrl.text,
-            ),
+          child: _CompanionsTab(
+            topPadding: MediaQuery.of(scaffoldCtx).padding.top + _homeHeaderInset,
+            scrollController: _companionsScrollController,
+            searchQuery: _companionSearchCtrl.text,
+          ),
+        ),
+        // Blur + fade gradient under the status bar / buttons
+        Positioned(
+          top: 0,
+          left: 0,
+          right: 0,
+          child: _TopBlurGradient(
+            height: MediaQuery.of(scaffoldCtx).padding.top + _homeHeaderInset + 32,
           ),
         ),
         Positioned(
@@ -1077,110 +1200,71 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     );
   }
 
-  Widget _buildListView(AsyncValue<List<Log>> logsAsync) {
+  Map<String, String?> _companionSeatsLabelsByLogId(
+    Map<String, List<String>> seatsByLog,
+  ) {
+    return {
+      for (final e in seatsByLog.entries)
+        e.key: e.value.isEmpty ? null : e.value.join(', '),
+    };
+  }
+
+  Widget _buildListView(AsyncValue<List<Log>> logsAsync, BuildContext scaffoldCtx) {
+    final topPad = MediaQuery.of(scaffoldCtx).padding.top + _homeHeaderInset;
     return logsAsync.when(
       loading: () => const Center(child: CircularProgressIndicator()),
       error: (e, _) => Center(child: Text('Error: $e')),
       data: (logs) {
         if (logs.isEmpty) {
-          return RefreshIndicator(
+          return _HomeLogsEmptyState(
+            message: 'No films logged yet.\nTap + to get started.',
             onRefresh: () async => ref.invalidate(logsProvider),
-            child: CustomScrollView(
-              physics: const AlwaysScrollableScrollPhysics(),
-              slivers: [
-                SliverFillRemaining(
-                  hasScrollBody: false,
-                  child: Center(
-                    child: Text(
-                      'No films logged yet.\nTap + to get started.',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        color: Theme.of(context).colorScheme.onSurfaceVariant,
-                      ),
-                    ),
-                  ),
-                ),
-                SliverPadding(
-                  padding: EdgeInsets.only(
-                    bottom: scrollBottomInset(
-                      context,
-                      overlayHeight: homeAddLogBarOverlayHeight,
-                    ),
-                  ),
-                  sliver: const SliverToBoxAdapter(child: SizedBox.shrink()),
-                ),
-              ],
-            ),
           );
         }
-        final filtered = _applyLogFilters(logs);
-        if (filtered.isEmpty) {
-          final message = _hasActiveFilters
-              ? 'No films match these filters.'
-              : 'No films logged yet.\nTap + to get started.';
-          return RefreshIndicator(
-            onRefresh: () async => ref.invalidate(logsProvider),
-            child: CustomScrollView(
-              physics: const AlwaysScrollableScrollPhysics(),
-              slivers: [
-                SliverFillRemaining(
-                  hasScrollBody: false,
-                  child: Center(
-                    child: Text(
-                      message,
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        color: Theme.of(context).colorScheme.onSurfaceVariant,
-                      ),
-                    ),
-                  ),
-                ),
-                SliverPadding(
-                  padding: EdgeInsets.only(
-                    bottom: scrollBottomInset(
-                      context,
-                      overlayHeight: homeAddLogBarOverlayHeight,
-                    ),
-                  ),
-                  sliver: const SliverToBoxAdapter(child: SizedBox.shrink()),
-                ),
-              ],
-            ),
-          );
-        }
-        final entries = _buildLogListEntries(filtered);
-        return RefreshIndicator(
-          onRefresh: () async => ref.invalidate(logsProvider),
-          child: ListView.builder(
-            controller: _logsScrollController,
-            padding: EdgeInsets.fromLTRB(
-              12,
-              58,
-              12,
-              scrollBottomInset(
-                context,
-                overlayHeight: homeAddLogBarOverlayHeight,
-              ),
-            ),
-            itemCount: entries.length,
-            itemBuilder: (_, i) {
-              final entry = entries[i];
-              if (entry.isHeader) {
-                return _LogListDateHeader(
-                  day: entry.day!,
-                  top: i == 0 ? 0 : 16,
+        return Consumer(
+          builder: (_, ref, __) {
+            final locationById = {
+              for (final l
+                  in ref.watch(locationsProvider).value ?? const <Location>[])
+                l.id: l,
+            };
+            final seatsByLog =
+                ref.watch(companionSeatsByLogProvider).value ?? const {};
+            final companionSeatsLabels =
+                _companionSeatsLabelsByLogId(seatsByLog);
+            return ListenableBuilder(
+              listenable: _logSearchCtrl,
+              builder: (_, __) {
+                final filtered = _applyLogFilters(logs);
+                if (filtered.isEmpty) {
+                  final message = _hasActiveFilters ||
+                          _logSearchCtrl.text.trim().isNotEmpty
+                      ? 'No films match these filters.'
+                      : 'No films logged yet.\nTap + to get started.';
+                  return _HomeLogsEmptyState(
+                    message: message,
+                    onRefresh: () async => ref.invalidate(logsProvider),
+                  );
+                }
+                return _HomeLogsListView(
+                  entries: _buildLogListEntries(filtered),
+                  locationById: locationById,
+                  companionSeatsLabelsByLogId: companionSeatsLabels,
+                  scrollController: _logsScrollController,
+                  topPadding: topPad,
+                  onLogTap: _openLog,
+                  onRefresh: () async => ref.invalidate(logsProvider),
                 );
-              }
-              final log = entry.log!;
-              return _LogCard(log: log, onTap: () => _openLog(log));
-            },
-          ),
+              },
+            );
+          },
         );
       },
     );
   }
 
-  Widget _buildCalendarView(AsyncValue<List<Log>> logsAsync) {
+  Widget _buildCalendarView(AsyncValue<List<Log>> logsAsync, BuildContext scaffoldCtx) {
+    final topInset = MediaQuery.of(scaffoldCtx).padding.top;
     final filteredLogs = logsAsync.maybeWhen(
       data: (logs) => _applyLogFilters(logs),
       orElse: () => null,
@@ -1191,7 +1275,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
     return Column(
       children: [
-        const SizedBox(height: 42),
+        SizedBox(height: topInset + _homeHeaderInset),
         _ViewSwitcher(
           value: _view,
           onChanged: (v) => setState(() => _view = v),
@@ -1468,7 +1552,8 @@ enum _LocationTypeFilterOption {
   all('ALL TYPES'),
   cinema('CINEMA', LocationType.cinema),
   residential('RESIDENTIAL', LocationType.residential),
-  flight('FLIGHT', LocationType.flight);
+  flight('FLIGHT', LocationType.flight),
+  other('OTHER', LocationType.other);
 
   const _LocationTypeFilterOption(this.label, [this.type]);
 
@@ -2033,34 +2118,57 @@ class _LocationsTabState extends ConsumerState<_LocationsTab> {
                 ? 'No locations match this type.'
                 : 'No locations match your search.';
 
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
+        return Stack(
           children: [
-            SizedBox(
-              height: mapHeight,
-              child: LocationsMapPanel(
-                key: _locationsMapKey,
-                locations: locations,
-                headerPadding: mapHeaderPadding,
-                includeLocation: _includeLocation,
-                onLocationSelected: _onMapLocationSelected,
-                onSelectionCleared: _clearSelection,
-                onInitialLocationFocused: _onInitialLocationFocused,
-              ),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                SizedBox(
+                  height: mapHeight,
+                  child: LocationsMapPanel(
+                    key: _locationsMapKey,
+                    locations: locations,
+                    headerPadding: mapHeaderPadding,
+                    includeLocation: _includeLocation,
+                    onLocationSelected: _onMapLocationSelected,
+                    onSelectionCleared: _clearSelection,
+                    onInitialLocationFocused: _onInitialLocationFocused,
+                  ),
+                ),
+                Expanded(
+                  child: RefreshIndicator(
+                    onRefresh: () async {
+                      ref.invalidate(locationsProvider);
+                      ref.invalidate(logsProvider);
+                    },
+                    child: _buildListContent(
+                      context: context,
+                      sorted: sorted,
+                      countsByLocation: countsByLocation,
+                      latestByLocation: latestByLocation,
+                      emptyMessage: emptyMessage,
+                    ),
+                  ),
+                ),
+              ],
             ),
-            const Divider(height: 1),
-            Expanded(
-              child: RefreshIndicator(
-                onRefresh: () async {
-                  ref.invalidate(locationsProvider);
-                  ref.invalidate(logsProvider);
-                },
-                child: _buildListContent(
-                  context: context,
-                  sorted: sorted,
-                  countsByLocation: countsByLocation,
-                  latestByLocation: latestByLocation,
-                  emptyMessage: emptyMessage,
+            // Thin shadow line at the map/list boundary.
+            Positioned(
+              top: mapHeight - 1,
+              left: 0,
+              right: 0,
+              child: IgnorePointer(
+                child: Container(
+                  height: 8,
+                  decoration: BoxDecoration(
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: 0.18),
+                        blurRadius: 6,
+                        offset: const Offset(0, -2),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -2315,6 +2423,34 @@ class _CompanionGridTile extends StatelessWidget {
 
 // ---------------- Log filters ----------------
 
+/// Frosted blur panel at the top of scrollable tabs (logs, companions).
+/// Uses GradientBlur so the blur fades from strong at the top to none at the bottom.
+class _TopBlurGradient extends StatelessWidget {
+  const _TopBlurGradient({required this.height});
+  final double height;
+
+  @override
+  Widget build(BuildContext context) {
+    return IgnorePointer(
+      child: GradientBlur(
+        maxBlur: 3.0,
+        minBlur: 0.0,
+        slices: 80,
+        curve: Curves.easeOutCubic,
+        gradient: const LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [Colors.black, Colors.transparent],
+          stops: [0.0, 1.0],
+        ),
+        child: SizedBox(height: height, width: double.infinity),
+      ),
+    );
+  }
+}
+
+/// Soft fade from map into the location list (no hard edge).
+
 class _AddLogBar extends StatelessWidget {
   const _AddLogBar({
     required this.onImport,
@@ -2381,11 +2517,11 @@ class _LogFilterSheet extends StatefulWidget {
 }
 
 class _LogFilterSheetState extends State<_LogFilterSheet> {
-  late final TextEditingController _titleController;
   late DateTime? _from;
   late DateTime? _to;
   late String? _house;
   late String? _seat;
+  late LocationType? _locationType;
   late String? _locationId;
   late int? _releaseYearFrom;
   late int? _releaseYearTo;
@@ -2398,11 +2534,11 @@ class _LogFilterSheetState extends State<_LogFilterSheet> {
   void initState() {
     super.initState();
     final i = widget.initial;
-    _titleController = TextEditingController(text: i.titleQuery ?? '');
     _from = i.from;
     _to = i.to;
     _house = i.house;
     _seat = i.seat;
+    _locationType = i.locationType;
     _locationId = i.locationId;
     _releaseYearFrom = i.releaseYearFrom;
     _releaseYearTo = i.releaseYearTo;
@@ -2410,12 +2546,6 @@ class _LogFilterSheetState extends State<_LogFilterSheet> {
     _maxRating = i.maxRating;
     _soloOnly = i.soloOnly;
     _companionId = i.companionId;
-  }
-
-  @override
-  void dispose() {
-    _titleController.dispose();
-    super.dispose();
   }
 
   Iterable<Log> get _logsForLocation {
@@ -2449,8 +2579,54 @@ class _LogFilterSheetState extends State<_LogFilterSheet> {
 
   List<Location> get _usedLocations {
     final ids = widget.logs.map((l) => l.locationId).whereType<String>().toSet();
-    return widget.locations.where((loc) => ids.contains(loc.id)).toList()
-      ..sort((a, b) => a.name.compareTo(b.name));
+    return widget.locations.where((loc) => ids.contains(loc.id)).toList();
+  }
+
+  /// Locations narrowed to the selected type (or all used locations if no type).
+  List<Location> get _filteredLocations => _locationType == null
+      ? _usedLocations
+      : _usedLocations.where((l) => l.type == _locationType).toList();
+
+  List<Location> get _locationsSortedByLatest {
+    final latest = latestWatchByLocation(widget.logs);
+    return List<Location>.from(_filteredLocations)
+      ..sort(
+        (a, b) => compareByLastLogged(
+          aLatest: latest[a.id],
+          bLatest: latest[b.id],
+          aName: a.name,
+          bName: b.name,
+        ),
+      );
+  }
+
+  Map<String, DateTime> get _companionLatestById {
+    final latest = <String, DateTime>{};
+    for (final log in widget.logs) {
+      final logId = log.id;
+      final watched = combinedWatchedDateTime(log);
+      if (logId == null || watched == null) continue;
+      for (final companionId in widget.companionIdsByLog[logId] ?? const {}) {
+        final prev = latest[companionId];
+        if (prev == null || watched.isAfter(prev)) {
+          latest[companionId] = watched;
+        }
+      }
+    }
+    return latest;
+  }
+
+  List<Companion> get _companionsSortedByLatest {
+    final latest = _companionLatestById;
+    return List<Companion>.from(widget.companions)
+      ..sort(
+        (a, b) => compareByLastLogged(
+          aLatest: latest[a.id],
+          bLatest: latest[b.id],
+          aName: a.name,
+          bName: b.name,
+        ),
+      );
   }
 
   Location? get _selectedLocation => _locationId == null
@@ -2464,11 +2640,6 @@ class _LogFilterSheetState extends State<_LogFilterSheet> {
     }
     final list = s.toList()..sort((a, b) => b.compareTo(a));
     return list;
-  }
-
-  List<Companion> get _filterCompanions {
-    return List<Companion>.from(widget.companions)
-      ..sort((a, b) => a.name.compareTo(b.name));
   }
 
   String get _companionLabel {
@@ -2512,16 +2683,12 @@ class _LogFilterSheetState extends State<_LogFilterSheet> {
     });
   }
 
-  String? get _titleQuery {
-    final q = _titleController.text.trim();
-    return q.isEmpty ? null : q;
-  }
-
   _LogFilterCriteria _buildCriteria() => _LogFilterCriteria(
         from: _from,
         to: _to,
         house: _house,
         seat: _seat,
+        locationType: _locationType,
         locationId: _locationId,
         releaseYearFrom: _releaseYearFrom,
         releaseYearTo: _releaseYearTo,
@@ -2529,7 +2696,6 @@ class _LogFilterSheetState extends State<_LogFilterSheet> {
         maxRating: _maxRating,
         soloOnly: _soloOnly,
         companionId: _soloOnly ? null : _companionId,
-        titleQuery: _titleQuery,
       );
 
   Future<void> _pickDate({required bool isFrom}) async {
@@ -2552,9 +2718,85 @@ class _LogFilterSheetState extends State<_LogFilterSheet> {
     });
   }
 
+  Future<void> _pickLocation() async {
+    final picked = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (ctx) => _FilterListPickerSheet(
+        title: 'Location',
+        searchHint: 'Search locations',
+        selectedValue: _locationId ?? '',
+        options: [
+          const _FilterPickerOption(
+            value: '',
+            label: 'Any location',
+            icon: Icons.place_outlined,
+          ),
+          for (final loc in _locationsSortedByLatest)
+            _FilterPickerOption(
+              value: loc.id,
+              label: loc.name,
+              icon: loc.icon,
+            ),
+        ],
+      ),
+    );
+    if (!mounted || picked == null) return;
+    setState(() {
+      _locationId = picked.isEmpty ? null : picked;
+      _house = null;
+      _seat = null;
+    });
+  }
+
+  Future<void> _pickCompanion() async {
+    final selected = _soloOnly ? '__solo__' : (_companionId ?? '');
+    final picked = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (ctx) => _FilterListPickerSheet(
+        title: 'Companion',
+        searchHint: 'Search companions',
+        selectedValue: selected,
+        options: [
+          const _FilterPickerOption(
+            value: '',
+            label: 'Anyone',
+            icon: Icons.people_outline,
+          ),
+          const _FilterPickerOption(
+            value: '__solo__',
+            label: 'Solo only',
+            icon: Icons.person_outline,
+          ),
+          for (final c in _companionsSortedByLatest)
+            _FilterPickerOption(
+              value: c.id,
+              label: c.name,
+              icon: Icons.person_outline,
+            ),
+        ],
+      ),
+    );
+    if (!mounted || picked == null) return;
+    setState(() {
+      if (picked.isEmpty) {
+        _companionId = null;
+        _soloOnly = false;
+      } else if (picked == '__solo__') {
+        _companionId = null;
+        _soloOnly = true;
+      } else {
+        _companionId = picked;
+        _soloOnly = false;
+      }
+    });
+  }
+
   void _clearAll() {
     setState(() {
-      _titleController.clear();
       _from = null;
       _to = null;
       _house = null;
@@ -2588,22 +2830,6 @@ class _LogFilterSheetState extends State<_LogFilterSheet> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-          Text(
-            'TITLE',
-            style: theme.textTheme.labelSmall?.copyWith(
-              fontWeight: FontWeight.w700,
-              letterSpacing: 1.2,
-              color: cs.onSurfaceVariant,
-            ),
-          ),
-          const SizedBox(height: 8),
-          _HomeFilterSearchField(
-            controller: _titleController,
-            hintText: 'Search by title',
-            onChanged: (_) => setState(() {}),
-            onClear: () => setState(_titleController.clear),
-          ),
-          const SizedBox(height: 16),
           Text(
             'DATE',
             style: theme.textTheme.labelSmall?.copyWith(
@@ -2645,21 +2871,33 @@ class _LogFilterSheetState extends State<_LogFilterSheet> {
           ),
           const SizedBox(height: 8),
           _HomeFilterMenu(
+            icon: _locationType?.icon ?? Icons.category_outlined,
+            label: _locationType?.label ?? 'Any type',
+            active: _locationType != null,
+            items: [
+              const _FilterMenuItem(value: '', label: 'Any type'),
+              for (final t in LocationType.values)
+                _FilterMenuItem(value: t.name, label: t.label),
+            ],
+            onSelected: (v) => setState(() {
+              _locationType = v.isEmpty
+                  ? null
+                  : LocationType.values
+                      .where((t) => t.name == v)
+                      .firstOrNull;
+              _locationId = null;
+              _house = null;
+              _seat = null;
+            }),
+          ),
+          const SizedBox(height: 8),
+          _HomeFilterPickerChip(
             icon: _selectedLocation?.icon ?? Icons.place_outlined,
             label: _locationId == null
                 ? 'Any location'
                 : _selectedLocation?.name ?? 'Location',
             active: _locationId != null,
-            items: [
-              const _FilterMenuItem(value: '', label: 'Any location'),
-              for (final loc in _usedLocations)
-                _FilterMenuItem(value: loc.id, label: loc.name),
-            ],
-            onSelected: (v) => setState(() {
-              _locationId = v.isEmpty ? null : v;
-              _house = null;
-              _seat = null;
-            }),
+            onTap: _pickLocation,
           ),
           const SizedBox(height: 16),
           Text(
@@ -2841,30 +3079,13 @@ class _LogFilterSheetState extends State<_LogFilterSheet> {
             ),
           ),
           const SizedBox(height: 8),
-          _HomeFilterMenu(
+          _HomeFilterPickerChip(
             icon: Icons.people_outline,
             label: _companionLabel,
             active: _companionId != null || _soloOnly,
-            items: [
-              const _FilterMenuItem(value: '', label: 'Anyone'),
-              const _FilterMenuItem(value: '__solo__', label: 'Solo only'),
-              for (final c in _filterCompanions)
-                _FilterMenuItem(value: c.id, label: c.name),
-            ],
-            onSelected: (v) => setState(() {
-              if (v.isEmpty) {
-                _companionId = null;
-                _soloOnly = false;
-              } else if (v == '__solo__') {
-                _companionId = null;
-                _soloOnly = true;
-              } else {
-                _companionId = v;
-                _soloOnly = false;
-              }
-            }),
+            onTap: _pickCompanion,
           ),
-          if (_filterCompanions.isEmpty)
+          if (widget.companions.isEmpty)
             Padding(
               padding: const EdgeInsets.only(top: 6),
               child: Text(
@@ -2914,6 +3135,191 @@ class _FilterMenuItem {
   const _FilterMenuItem({required this.value, required this.label});
   final String value;
   final String label;
+}
+
+class _FilterPickerOption {
+  const _FilterPickerOption({
+    required this.value,
+    required this.label,
+    this.icon,
+  });
+
+  final String value;
+  final String label;
+  final IconData? icon;
+}
+
+class _FilterListPickerSheet extends StatefulWidget {
+  const _FilterListPickerSheet({
+    required this.title,
+    required this.searchHint,
+    required this.options,
+    required this.selectedValue,
+  });
+
+  final String title;
+  final String searchHint;
+  final List<_FilterPickerOption> options;
+  final String selectedValue;
+
+  @override
+  State<_FilterListPickerSheet> createState() => _FilterListPickerSheetState();
+}
+
+class _FilterListPickerSheetState extends State<_FilterListPickerSheet> {
+  final _searchCtrl = TextEditingController();
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
+  List<_FilterPickerOption> get _filtered {
+    final q = _searchCtrl.text.trim().toLowerCase();
+    if (q.isEmpty) return widget.options;
+    return widget.options
+        .where((o) => o.label.toLowerCase().contains(q))
+        .toList();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final maxH = MediaQuery.sizeOf(context).height * 0.85;
+    final filtered = _filtered;
+
+    return ConstrainedBox(
+      constraints: BoxConstraints(maxHeight: maxH),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+            child: Text(
+              widget.title.toUpperCase(),
+              style: theme.textTheme.titleSmall?.copyWith(
+                fontWeight: FontWeight.w800,
+                letterSpacing: 1.2,
+              ),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 20),
+            child: ListSearchField(
+              controller: _searchCtrl,
+              hintText: widget.searchHint,
+              onChanged: (_) => setState(() {}),
+              onClear: () => setState(_searchCtrl.clear),
+            ),
+          ),
+          const SizedBox(height: 8),
+          Expanded(
+            child: ListView.separated(
+              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+              padding: EdgeInsets.only(
+                left: 8,
+                right: 8,
+                bottom: scrollBottomInset(context),
+              ),
+              itemCount: filtered.length,
+              separatorBuilder: (_, __) => const Divider(height: 1),
+              itemBuilder: (_, i) {
+                final option = filtered[i];
+                final selected = option.value == widget.selectedValue;
+                return ListTile(
+                  leading: option.icon != null
+                      ? Icon(
+                          option.icon,
+                          size: 22,
+                          color: selected ? cs.primary : cs.onSurfaceVariant,
+                        )
+                      : null,
+                  title: Text(
+                    option.label,
+                    style: TextStyle(
+                      fontWeight:
+                          selected ? FontWeight.w700 : FontWeight.w500,
+                    ),
+                  ),
+                  trailing: selected
+                      ? Icon(Icons.check, color: cs.primary, size: 20)
+                      : null,
+                  onTap: () => Navigator.pop(context, option.value),
+                );
+              },
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _HomeFilterPickerChip extends StatelessWidget {
+  const _HomeFilterPickerChip({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+    this.active = false,
+    this.enabled = true,
+  });
+
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+  final bool active;
+  final bool enabled;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return Opacity(
+      opacity: enabled ? 1 : 0.38,
+      child: Material(
+        color: active ? cs.primaryContainer : cs.surfaceContainerHighest,
+        borderRadius: BorderRadius.circular(12),
+        child: InkWell(
+          onTap: enabled ? onTap : null,
+          borderRadius: BorderRadius.circular(12),
+          child: Padding(
+            padding: _HomeFilterChip.chipPadding,
+            child: Row(
+              children: [
+                Icon(
+                  icon,
+                  size: 16,
+                  color: active ? cs.onPrimaryContainer : cs.onSurfaceVariant,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    active ? label : label.toUpperCase(),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: active ? 12 : 11,
+                      fontWeight: active ? FontWeight.w600 : FontWeight.w700,
+                      letterSpacing: active ? 0.5 : 0.8,
+                      color: active
+                          ? cs.onPrimaryContainer
+                          : cs.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+                Icon(
+                  Icons.chevron_right,
+                  size: 18,
+                  color: active ? cs.onPrimaryContainer : cs.onSurfaceVariant,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class _HomeFilterChip extends StatelessWidget {
@@ -2966,75 +3372,6 @@ class _HomeFilterChip extends StatelessWidget {
               ),
             ],
           ),
-        ),
-      ),
-    );
-  }
-}
-
-class _HomeFilterSearchField extends StatelessWidget {
-  const _HomeFilterSearchField({
-    required this.controller,
-    required this.hintText,
-    required this.onChanged,
-    required this.onClear,
-  });
-
-  final TextEditingController controller;
-  final String hintText;
-  final ValueChanged<String> onChanged;
-  final VoidCallback onClear;
-
-  @override
-  Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    final textStyle = TextStyle(
-      fontSize: 12,
-      fontWeight: FontWeight.w600,
-      color: cs.onSurfaceVariant,
-    );
-    return Material(
-      color: cs.surfaceContainerHighest,
-      borderRadius: BorderRadius.circular(12),
-      child: Padding(
-        padding: _HomeFilterChip.chipPadding,
-        child: Row(
-          children: [
-            Icon(Icons.search, size: 16, color: cs.onSurfaceVariant),
-            const SizedBox(width: 8),
-            Expanded(
-              child: TextField(
-                controller: controller,
-                style: textStyle,
-                textInputAction: TextInputAction.search,
-                decoration: InputDecoration(
-                  isDense: true,
-                  isCollapsed: true,
-                  hintText: hintText,
-                  hintStyle: textStyle.copyWith(
-                    color: cs.onSurfaceVariant.withValues(alpha: 0.6),
-                  ),
-                  border: InputBorder.none,
-                  enabledBorder: InputBorder.none,
-                  focusedBorder: InputBorder.none,
-                  contentPadding: EdgeInsets.zero,
-                ),
-                onChanged: onChanged,
-              ),
-            ),
-            if (controller.text.isNotEmpty) ...[
-              const SizedBox(width: 4),
-              InkWell(
-                onTap: onClear,
-                borderRadius: BorderRadius.circular(8),
-                child: Icon(
-                  Icons.close,
-                  size: 16,
-                  color: cs.onSurfaceVariant,
-                ),
-              ),
-            ],
-          ],
         ),
       ),
     );
@@ -3136,9 +3473,11 @@ class _YearView extends StatelessWidget {
     return Column(
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
+          padding: _calendarGridPadding,
           child: GridView.builder(
             shrinkWrap: true,
+            primary: false,
+            padding: EdgeInsets.zero,
             physics: const NeverScrollableScrollPhysics(),
             gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
               crossAxisCount: 4,
@@ -3186,7 +3525,7 @@ class _YearView extends StatelessWidget {
                   final log = entry.log!;
                   return LogListTile(
                     log: log,
-                    showDate: false,
+                    mode: LogListTileMode.calendar,
                     contentPadding: _calendarLogListPadding,
                     onTap: () => onLogTap(log),
                   );
@@ -3351,7 +3690,7 @@ class _MonthView extends StatelessWidget {
           ),
         ),
         Padding(
-          padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
+          padding: _calendarGridPadding,
           child: _MonthCalendarGrid(
             days: days,
             byDay: byDay,
@@ -3387,7 +3726,7 @@ class _MonthView extends StatelessWidget {
                   final log = entry.log!;
                   return LogListTile(
                     log: log,
-                    showDate: false,
+                    mode: LogListTileMode.calendar,
                     contentPadding: _calendarLogListPadding,
                     onTap: () => onLogTap(log),
                   );
@@ -3571,9 +3910,7 @@ class _DayLogsSheet extends StatelessWidget {
               separatorBuilder: (_, __) => const Divider(height: 1),
               itemBuilder: (_, i) => LogListTile(
                 log: logs[i],
-                showDate: false,
-                showTime: true,
-                showSeats: false,
+                mode: LogListTileMode.calendar,
                 contentPadding: _calendarLogListPadding,
                 onTap: () {
                   Navigator.pop(context);
@@ -3590,12 +3927,127 @@ class _DayLogsSheet extends StatelessWidget {
 
 // ---------------- Log list entries ----------------
 
+const _calendarGridPadding = EdgeInsets.fromLTRB(12, 0, 12, 6);
+
 const _calendarLogListPadding =
     EdgeInsets.fromLTRB(16, 2, 16, 4);
 
 const _calendarDateHeaderTopFirst = 2.0;
 const _calendarDateHeaderTop = 2.0;
 const _calendarDateHeaderBottom = 0.0;
+
+/// Recycled [ListView.builder] for the home logs tab — isolated from header chrome.
+class _HomeLogsListView extends StatelessWidget {
+  const _HomeLogsListView({
+    required this.entries,
+    required this.locationById,
+    required this.companionSeatsLabelsByLogId,
+    required this.scrollController,
+    required this.topPadding,
+    required this.onLogTap,
+    required this.onRefresh,
+  });
+
+  final List<_LogListEntry> entries;
+  final Map<String, Location> locationById;
+  final Map<String, String?> companionSeatsLabelsByLogId;
+  final ScrollController scrollController;
+  final double topPadding;
+  final void Function(Log log) onLogTap;
+  final Future<void> Function() onRefresh;
+
+  static const _listCacheExtent = 720.0;
+
+  @override
+  Widget build(BuildContext context) {
+    return RefreshIndicator(
+      onRefresh: onRefresh,
+      child: ListView.builder(
+        controller: scrollController,
+        addAutomaticKeepAlives: false,
+        cacheExtent: _listCacheExtent,
+        padding: EdgeInsets.fromLTRB(
+          12,
+          topPadding,
+          12,
+          scrollBottomInset(
+            context,
+            overlayHeight: homeAddLogBarOverlayHeight,
+          ),
+        ),
+        itemCount: entries.length,
+        itemBuilder: (context, i) {
+          final entry = entries[i];
+          if (entry.isHeader) {
+            return _LogListDateHeader(
+              key: ValueKey('h-${entry.day!.millisecondsSinceEpoch}'),
+              day: entry.day!,
+              top: i == 0 ? 0 : 16,
+            );
+          }
+          final log = entry.log!;
+          final logId = log.id;
+          return RepaintBoundary(
+            child: _LogCard(
+              key: ValueKey('log-${logId ?? '${log.title}-$i'}'),
+              log: log,
+              onTap: () => onLogTap(log),
+              location: log.locationId == null
+                  ? null
+                  : locationById[log.locationId],
+              companionSeatsLabel: logId == null
+                  ? null
+                  : companionSeatsLabelsByLogId[logId],
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _HomeLogsEmptyState extends StatelessWidget {
+  const _HomeLogsEmptyState({
+    required this.message,
+    required this.onRefresh,
+  });
+
+  final String message;
+  final Future<void> Function() onRefresh;
+
+  @override
+  Widget build(BuildContext context) {
+    return RefreshIndicator(
+      onRefresh: onRefresh,
+      child: CustomScrollView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        slivers: [
+          SliverFillRemaining(
+            hasScrollBody: false,
+            child: Center(
+              child: Text(
+                message,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ),
+          ),
+          SliverPadding(
+            padding: EdgeInsets.only(
+              bottom: scrollBottomInset(
+                context,
+                overlayHeight: homeAddLogBarOverlayHeight,
+              ),
+            ),
+            sliver: const SliverToBoxAdapter(child: SizedBox.shrink()),
+          ),
+        ],
+      ),
+    );
+  }
+}
 
 class _LogListEntry {
   const _LogListEntry._({this.day, this.log});
@@ -3610,6 +4062,7 @@ class _LogListEntry {
 
 class _LogListDateHeader extends StatelessWidget {
   const _LogListDateHeader({
+    super.key,
     required this.day,
     this.top = 16,
     this.bottom = 8,
@@ -3655,7 +4108,6 @@ class _LogCardMetaRow extends StatelessWidget {
     required this.colors,
     required this.theme,
     this.top = 0,
-    this.bold = false,
     this.expanded = false,
   });
 
@@ -3664,7 +4116,6 @@ class _LogCardMetaRow extends StatelessWidget {
   final ColorScheme colors;
   final ThemeData theme;
   final double top;
-  final bool bold;
   final bool expanded;
 
   @override
@@ -3684,9 +4135,8 @@ class _LogCardMetaRow extends StatelessWidget {
                 style: theme.textTheme.bodySmall?.copyWith(
                   color: colors.onSurfaceVariant,
                   fontSize: 10,
-                  fontWeight:
-                      bold ? FontWeight.w700 : FontWeight.w600,
-                  letterSpacing: bold ? 0.8 : 0.5,
+                  fontWeight: FontWeight.w600,
+                  letterSpacing: 0.5,
                 ),
               ),
             )
@@ -3696,8 +4146,8 @@ class _LogCardMetaRow extends StatelessWidget {
               style: theme.textTheme.bodySmall?.copyWith(
                 color: colors.onSurfaceVariant,
                 fontSize: 10,
-                fontWeight: bold ? FontWeight.w700 : FontWeight.w600,
-                letterSpacing: bold ? 0.8 : 0.5,
+                fontWeight: FontWeight.w600,
+                letterSpacing: 0.5,
               ),
             ),
         ],
@@ -3706,62 +4156,76 @@ class _LogCardMetaRow extends StatelessWidget {
   }
 }
 
-class _LogCard extends ConsumerWidget {
-  const _LogCard({required this.log, required this.onTap});
+class _LogCard extends StatelessWidget {
+  const _LogCard({
+    super.key,
+    required this.log,
+    required this.onTap,
+    this.location,
+    this.companionSeatsLabel,
+  });
   final Log log;
   final VoidCallback onTap;
+  final Location? location;
+  final String? companionSeatsLabel;
+
+  static const _posterWidth = 95.0;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    final locations = ref.watch(locationsProvider).value ?? const [];
-    final location = log.locationId == null
-        ? null
-        : locations.where((l) => l.id == log.locationId).firstOrNull;
-    final companionSeats = log.id == null
-        ? const <String>[]
-        : ref.watch(companionSeatsByLogProvider).value?[log.id!] ??
-            const <String>[];
-    final companionSeatsLabel =
-        companionSeats.isEmpty ? null : companionSeats.join(', ');
-    final dateStr =
-        log.watchedDate == null ? null : _formatHomeDateCard(log.watchedDate!);
     final timeStr = formatWatchedTime(log);
-    final poster = log.posterPath == null
+    final posterUrl = log.posterPath == null
         ? null
         : 'https://image.tmdb.org/t/p/w154${log.posterPath}';
+    final posterCacheWidth =
+        (_posterWidth * MediaQuery.devicePixelRatioOf(context)).round();
 
+    // Use a Stack instead of IntrinsicHeight+Row to avoid the double layout pass.
+    // The Positioned poster fills the card height set by the content column.
     return Card(
       margin: const EdgeInsets.symmetric(vertical: 6),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: onTap,
-        child: IntrinsicHeight(
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              // Poster — fixed width, stretches to match content height
-              SizedBox(
-                width: 95,
-                child: poster == null
-                    ? Container(
-                        color: colors.surfaceContainerHighest,
+        child: Stack(
+          children: [
+            // Poster — fills full card height via Positioned
+            Positioned(
+              top: 0,
+              left: 0,
+              bottom: 0,
+              width: _posterWidth,
+              child: posterUrl == null
+                  ? ColoredBox(
+                      color: colors.surfaceContainerHighest,
+                      child: Center(
                         child: Icon(Icons.movie_outlined,
-                            size: 36,
-                            color: colors.onSurfaceVariant),
-                      )
-                    : Image.network(
-                        poster,
-                        fit: BoxFit.cover,
-                        errorBuilder: (_, __, ___) => Container(
-                          color: colors.surfaceContainerHighest,
+                            size: 36, color: colors.onSurfaceVariant),
+                      ),
+                    )
+                  : Image.network(
+                      posterUrl,
+                      fit: BoxFit.cover,
+                      gaplessPlayback: true,
+                      filterQuality: FilterQuality.low,
+                      cacheWidth: posterCacheWidth,
+                      errorBuilder: (_, __, ___) => ColoredBox(
+                        color: colors.surfaceContainerHighest,
+                        child: Center(
                           child: Icon(Icons.movie_outlined,
-                              size: 36,
-                              color: colors.onSurfaceVariant),
+                              size: 36, color: colors.onSurfaceVariant),
                         ),
                       ),
-              ),
+                    ),
+            ),
+            // Content — left-padded past poster width; its height drives the card
+            Padding(
+              padding: const EdgeInsets.only(left: _posterWidth),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
               // Details
               Expanded(
                 child: Padding(
@@ -3789,26 +4253,17 @@ class _LogCard extends ConsumerWidget {
                         ),
                       ],
                       const SizedBox(height: 12),
-                      if (dateStr != null)
-                        _LogCardMetaRow(
-                          icon: Icons.calendar_today_outlined,
-                          text: dateStr,
-                          bold: true,
-                          colors: colors,
-                          theme: theme,
-                        ),
                       if (timeStr != null)
                         _LogCardMetaRow(
                           icon: Icons.schedule_outlined,
                           text: timeStr,
                           colors: colors,
                           theme: theme,
-                          top: dateStr != null ? 6 : 0,
                         ),
-                      if (location != null)
+                      if (location case final loc?)
                         _LogCardMetaRow(
-                          icon: location.icon,
-                          text: location.name,
+                          icon: loc.icon,
+                          text: loc.name,
                           colors: colors,
                           theme: theme,
                           top: 6,
@@ -3853,13 +4308,13 @@ class _LogCard extends ConsumerWidget {
                               if (log.mySeat?.isNotEmpty == true &&
                                   companionSeatsLabel != null)
                                 const SizedBox(width: 10),
-                              if (companionSeatsLabel != null) ...[
+                              if (companionSeatsLabel case final seatsLabel?) ...[
                                 Icon(Icons.event_seat_outlined,
                                     size: 12, color: colors.primary),
                                 const SizedBox(width: 4),
                                 Flexible(
                                   child: Text(
-                                    companionSeatsLabel,
+                                    seatsLabel,
                                     style: theme.textTheme.bodySmall?.copyWith(
                                       color: colors.primary,
                                       fontWeight: FontWeight.w600,
@@ -3897,8 +4352,10 @@ class _LogCard extends ConsumerWidget {
                     ),
                   ),
                 ),
-            ],
-          ),
+                ],
+              ),
+            ),
+          ],
         ),
       ),
     );
@@ -3950,6 +4407,7 @@ class _PosterGrid extends StatelessWidget {
     if (gridSize == 1) return cell(0);
 
     return GridView.builder(
+      primary: false,
       physics: const NeverScrollableScrollPhysics(),
       padding: EdgeInsets.zero,
       gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(

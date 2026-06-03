@@ -271,7 +271,7 @@ packages:
     source: hosted
     version: "5.2.1"
   flutter_launcher_icons:
-    dependency: "direct dev"
+    dependency: "direct main"
     description:
       name: flutter_launcher_icons
       sha256: "10f13781741a2e3972126fae08393d3c4e01fa4cd7473326b94b72cf594195e7"
@@ -440,6 +440,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "2.20.0"
+  gradient_blur:
+    dependency: "direct main"
+    description:
+      name: gradient_blur
+      sha256: "72f5e2fabfa876cad9d0fc38817f82452c75313902b88785435391afabdbb919"
+      url: "https://pub.dev"
+    source: hosted
+    version: "1.0.2+1"
   gtk:
     dependency: transitive
     description:

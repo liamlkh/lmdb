@@ -29,6 +29,7 @@ Future<Location> updateLocation(
           'longitude': location.longitude,
         },
         'notes': location.notes,
+        'image_url': location.imageUrl,
       })
       .eq('id', location.id)
       .select()
@@ -59,6 +60,7 @@ Future<Location> createLocation(
   String? notes,
   double? latitude,
   double? longitude,
+  String? imageUrl,
 }) async {
   final row = await db
       .from('locations')
@@ -70,6 +72,7 @@ Future<Location> createLocation(
         latitude: latitude,
         longitude: longitude,
         notes: notes,
+        imageUrl: imageUrl,
       ).toInsertJson())
       .select()
       .single();

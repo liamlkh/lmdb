@@ -1,7 +1,4 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -38,7 +35,7 @@ class LmdbApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'lmdb',
+      title: 'LMDb',
       debugShowCheckedModeBanner: false,
       builder: (context, child) {
         if (child == null) return const SizedBox.shrink();
@@ -107,116 +104,26 @@ class _AuthGateState extends ConsumerState<_AuthGate> {
   Widget build(BuildContext context) {
     final authState = ref.watch(authStateProvider);
     final locallySignedOut = ref.watch(locallySignedOutProvider);
-    final bypassGate = ref.watch(bypassBiometricGateProvider);
     final cachedSession = Supabase.instance.client.auth.currentSession;
     final hasSession = !locallySignedOut && cachedSession != null;
 
-    Widget homeForSession() {
-      if (bypassGate) return const HomeScreen();
-      return const _BiometricUnlockGate();
-    }
-
     return authState.when(
       loading: () {
-        if (hasSession) return homeForSession();
+        if (hasSession) return const HomeScreen();
         return const Scaffold(
           body: Center(child: CircularProgressIndicator()),
         );
       },
       error: (_, __) {
-        if (hasSession) return homeForSession();
+        if (hasSession) return const HomeScreen();
         return const AuthScreen();
       },
       data: (state) {
         if (!locallySignedOut && state.session != null) {
-          return homeForSession();
+          return const HomeScreen();
         }
         return const AuthScreen();
       },
     );
-  }
-}
-
-class _BiometricUnlockGate extends ConsumerStatefulWidget {
-  const _BiometricUnlockGate();
-
-  @override
-  ConsumerState<_BiometricUnlockGate> createState() =>
-      _BiometricUnlockGateState();
-}
-
-class _BiometricUnlockGateState extends ConsumerState<_BiometricUnlockGate> {
-  bool _checking = true;
-  bool _needsUnlock = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _evaluate();
-  }
-
-  Future<void> _evaluate() async {
-    final biometrics = ref.read(biometricAuthServiceProvider);
-    final needsUnlock =
-        await biometrics.hasSavedCredentials() &&
-        await biometrics.canUseBiometrics();
-    if (!mounted) return;
-    setState(() {
-      _checking = false;
-      _needsUnlock = needsUnlock;
-    });
-    if (needsUnlock) {
-      await _unlock();
-    }
-  }
-
-  Future<void> _unlock() async {
-    try {
-      final ok = await ref.read(biometricAuthServiceProvider).authenticate();
-      if (!mounted) return;
-      if (ok) {
-        setState(() => _needsUnlock = false);
-      }
-    } on PlatformException {
-      if (!mounted) return;
-    }
-  }
-
-  Future<void> _signInWithPassword() async {
-    await ref.read(authNotifierProvider.notifier).signOut();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    if (_checking || _needsUnlock) {
-      return Scaffold(
-        body: Center(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Icon(Icons.face_rounded, size: 48),
-              const SizedBox(height: 16),
-              Text(
-                _checking ? 'Loading…' : 'Unlock with Face ID',
-                style: Theme.of(context).textTheme.titleMedium,
-              ),
-              if (_needsUnlock && !_checking) ...[
-                const SizedBox(height: 16),
-                FilledButton(
-                  onPressed: _unlock,
-                  child: const Text('Try again'),
-                ),
-                const SizedBox(height: 8),
-                TextButton(
-                  onPressed: _signInWithPassword,
-                  child: const Text('Sign in with password'),
-                ),
-              ],
-            ],
-          ),
-        ),
-      );
-    }
-    return const HomeScreen();
   }
 }

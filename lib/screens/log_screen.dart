@@ -431,7 +431,10 @@ class _LogScreenState extends ConsumerState<LogScreen> {
       if (widget.log?.id == null) {
         Navigator.of(context).pushReplacement(
           MaterialPageRoute(
-            builder: (_) => LogDetailScreen(logId: logId),
+            builder: (_) => LogDetailScreen(
+              logId: logId,
+              posterPath: savedLog.posterPath,
+            ),
           ),
         );
       } else {

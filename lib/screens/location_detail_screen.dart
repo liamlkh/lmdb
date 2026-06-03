@@ -10,7 +10,6 @@ import '../utils/scroll_insets.dart';
 import '../utils/watched_when.dart';
 import '../providers/companions_provider.dart';
 import '../providers/locations_provider.dart';
-import '../services/places_service.dart';
 import '../utils/location_map_config.dart';
 import '../utils/map_marker_icons.dart';
 import '../widgets/edit_location_dialog.dart';
@@ -19,6 +18,33 @@ import '../widgets/log_list_tile.dart';
 import 'log_detail_screen.dart';
 
 // ── helpers ───────────────────────────────────────────────────────────────────
+
+Widget _detailHeaderMetaRow(String label, String value) {
+  return Row(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      Text(
+        label,
+        style: TextStyle(
+          color: Colors.white.withValues(alpha: 0.65),
+          fontSize: 9,
+          fontWeight: FontWeight.w700,
+          letterSpacing: 1.2,
+        ),
+      ),
+      const SizedBox(width: 6),
+      Text(
+        value,
+        style: TextStyle(
+          color: Colors.white.withValues(alpha: 0.9),
+          fontSize: 10,
+          fontWeight: FontWeight.w700,
+          letterSpacing: 0.8,
+        ),
+      ),
+    ],
+  );
+}
 
 /// Returns the key with the highest count, or null if the map is empty.
 K? _topKey<K>(Map<K, int> counts) {
@@ -71,12 +97,6 @@ class _LocationDetailScreenState
   String? _filterHouse;
   String? _filterSeat;
 
-  // Google Maps preview
-  String? _photoUrl;
-  String? _photoSetupHint;
-  bool _photoLoading = false;
-  bool _photoUnavailable = false;
-
   final _scrollCtrl = ScrollController();
 
   @override
@@ -86,7 +106,6 @@ class _LocationDetailScreenState
     _scrollCtrl.addListener(_onScroll);
     _loadStats();
     _loadPage();
-    if (_location.googlePlaceId != null) _fetchPhoto();
   }
 
   @override
@@ -105,27 +124,6 @@ class _LocationDetailScreenState
   }
 
   // ── data ──────────────────────────────────────────────────────────────────
-
-  Future<void> _fetchPhoto() async {
-    final placeId = _location.googlePlaceId;
-    if (placeId == null || placeId.isEmpty) return;
-
-    setState(() {
-      _photoLoading = true;
-      _photoUnavailable = false;
-      _photoSetupHint = null;
-    });
-
-    final preview =
-        await PlacesService.instance.getLocationPreview(placeId);
-    if (!mounted) return;
-    setState(() {
-      _photoUrl = preview.isRealPhoto ? preview.imageUrl : null;
-      _photoSetupHint = preview.setupHint;
-      _photoLoading = false;
-      _photoUnavailable = preview.imageUrl == null;
-    });
-  }
 
   /// Loads ALL logs for this location once — used for stats & filter options.
   Future<void> _loadStats() async {
@@ -344,6 +342,17 @@ class _LocationDetailScreenState
 
   // ── edit ──────────────────────────────────────────────────────────────────
 
+  void _openFullScreenImage(String imageUrl) {
+    Navigator.of(context).push(
+      PageRouteBuilder<void>(
+        opaque: false,
+        pageBuilder: (_, __, ___) => _FullScreenLocationImage(imageUrl: imageUrl),
+        transitionsBuilder: (_, anim, __, child) =>
+            FadeTransition(opacity: anim, child: child),
+      ),
+    );
+  }
+
   Future<void> _editLocation() async {
     final updated = await showModalBottomSheet<Location>(
       context: context,
@@ -357,19 +366,8 @@ class _LocationDetailScreenState
       ),
     );
     if (updated == null || !mounted) return;
-    setState(() {
-      _location = updated;
-      if (updated.googlePlaceId == null) {
-        _photoUrl = null;
-        _photoSetupHint = null;
-        _photoUnavailable = false;
-        _photoLoading = false;
-      }
-    });
+    setState(() => _location = updated);
     ref.invalidate(locationsProvider);
-    if (updated.googlePlaceId != null) {
-      _fetchPhoto();
-    }
   }
 
   // ── count summary ────────────────────────────────────────────────────────
@@ -523,65 +521,28 @@ class _LocationDetailScreenState
               // ── fixed header (map / photo) ────────────────────────────
               SizedBox(
                 height: 190 + topPadding,
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    Container(color: cs.surfaceContainerHighest),
-                    // Priority: blank while photo loads → photo if available
-                    // → map if no photo (either no placeId or photo failed).
-                    if (_photoLoading && _location.googlePlaceId != null)
-                      const SizedBox.shrink()
-                    else if (_photoUrl != null)
-                      Image.network(
-                        _photoUrl!,
-                        fit: BoxFit.cover,
-                        gaplessPlayback: true,
-                        errorBuilder: (_, __, ___) {
-                          WidgetsBinding.instance.addPostFrameCallback((_) {
-                            if (mounted) {
-                              setState(() {
-                                _photoUrl = null;
-                                _photoUnavailable = true;
-                                _photoSetupHint ??=
-                                    LocationPreview.mapsKeyRestrictionHint;
-                              });
-                            }
-                          });
-                          return const SizedBox.shrink();
-                        },
-                      )
-                    else if (_location.hasCoordinates)
-                      _DetailMapView(location: _location)
-                    else if (_photoUnavailable &&
-                        _location.googlePlaceId != null)
-                      Center(
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 24),
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(
-                                Icons.map_outlined,
-                                size: 48,
-                                color: cs.onSurfaceVariant
-                                    .withValues(alpha: 0.4),
-                              ),
-                              const SizedBox(height: 8),
-                              Text(
-                                _photoSetupHint ??
-                                    LocationPreview.mapsKeyRestrictionHint,
-                                textAlign: TextAlign.center,
-                                style: theme.textTheme.bodySmall?.copyWith(
-                                  color: cs.onSurfaceVariant
-                                      .withValues(alpha: 0.7),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    // Gradient for legibility
-                    const DecoratedBox(
+                child: GestureDetector(
+                  onTap: _location.imageUrl != null
+                      ? () => _openFullScreenImage(_location.imageUrl!)
+                      : null,
+                  behavior: HitTestBehavior.opaque,
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      Container(color: cs.surfaceContainerHighest),
+                      // Priority: blank while photo loads → photo if available
+                      // Show saved image if set, otherwise fall back to map.
+                      if (_location.imageUrl != null)
+                        Image.network(
+                          _location.imageUrl!,
+                          fit: BoxFit.cover,
+                          gaplessPlayback: true,
+                          errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+                        )
+                      else if (_location.hasCoordinates)
+                        _DetailMapView(location: _location),
+                      // Gradient for legibility
+                      const DecoratedBox(
                       decoration: BoxDecoration(
                         gradient: LinearGradient(
                           begin: Alignment.topCenter,
@@ -654,7 +615,7 @@ class _LocationDetailScreenState
                         ],
                       ),
                     ),
-                    // Last visit — bottom right
+                    // Last visit + avg rating — bottom right
                     if (!_statsLoading)
                       Builder(builder: (context) {
                         final last = _statsLogs
@@ -664,38 +625,37 @@ class _LocationDetailScreenState
                                 null,
                                 (a, b) =>
                                     a == null || b.isAfter(a) ? b : a);
-                        if (last == null) return const SizedBox.shrink();
+                        final avg = averageLogRating(_statsLogs);
+                        if (last == null && avg == null) {
+                          return const SizedBox.shrink();
+                        }
                         return Positioned(
                           right: 12,
                           bottom: 5,
-                          child: Row(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.end,
+                            mainAxisSize: MainAxisSize.min,
                             children: [
-                              Text(
-                                'LAST LOGGED',
-                                style: TextStyle(
-                                  color: Colors.white.withValues(alpha: 0.65),
-                                  fontSize: 9,
-                                  fontWeight: FontWeight.w700,
-                                  letterSpacing: 1.2,
+                              if (avg != null)
+                                _detailHeaderMetaRow(
+                                  'AVG RATING',
+                                  formatAverageRating(avg),
                                 ),
-                              ),
-                              const SizedBox(width: 6),
-                              Text(
-                                DateFormat('d MMM yyyy')
-                                    .format(last)
-                                    .toUpperCase(),
-                                style: TextStyle(
-                                  color: Colors.white.withValues(alpha: 0.9),
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.w700,
-                                  letterSpacing: 0.8,
+                              if (last != null && avg != null)
+                                const SizedBox(height: 4),
+                              if (last != null)
+                                _detailHeaderMetaRow(
+                                  'LAST LOGGED',
+                                  DateFormat('d MMM yyyy')
+                                      .format(last)
+                                      .toUpperCase(),
                                 ),
-                              ),
                             ],
                           ),
                         );
                       }),
-                  ],
+                    ],
+                  ),
                 ),
               ),
 
@@ -815,7 +775,9 @@ class _LocationDetailScreenState
                                         context,
                                         MaterialPageRoute(
                                           builder: (_) => LogDetailScreen(
-                                              logId: _logs[i].id!),
+                                            logId: _logs[i].id!,
+                                            posterPath: _logs[i].posterPath,
+                                          ),
                                         ),
                                       );
                                       ref.invalidate(
@@ -1140,6 +1102,36 @@ class _DetailMapViewState extends State<_DetailMapView> {
           anchor: MapMarkerIcons.anchor,
         ),
       },
+    );
+  }
+}
+
+// ── full-screen location photo ──────────────────────────────────────────────
+
+class _FullScreenLocationImage extends StatelessWidget {
+  const _FullScreenLocationImage({required this.imageUrl});
+  final String imageUrl;
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: Colors.black,
+      body: GestureDetector(
+        onTap: () => Navigator.of(context).pop(),
+        child: SizedBox.expand(
+          child: InteractiveViewer(
+            minScale: 0.8,
+            maxScale: 4.0,
+            child: Center(
+              child: Image.network(
+                imageUrl,
+                fit: BoxFit.contain,
+                gaplessPlayback: true,
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

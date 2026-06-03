@@ -26,21 +26,8 @@ class LocallySignedOut extends Notifier<bool> {
   void markSignedIn() => state = false;
 }
 
-/// After signing in on [AuthScreen], skip the launch Face ID gate and go
-/// straight to home (avoids a second prompt / local_auth hang).
-class BypassBiometricGate extends Notifier<bool> {
-  @override
-  bool build() => false;
-
-  void enable() => state = true;
-  void disable() => state = false;
-}
-
 final locallySignedOutProvider =
     NotifierProvider<LocallySignedOut, bool>(LocallySignedOut.new);
-
-final bypassBiometricGateProvider =
-    NotifierProvider<BypassBiometricGate, bool>(BypassBiometricGate.new);
 
 /// Streams auth state. Emits the cached session immediately so the app
 /// doesn't sit on a spinner while the device finishes a network token refresh.
@@ -132,12 +119,11 @@ class AuthNotifier extends AsyncNotifier<void> {
     _resumeAuthSession();
     _markSignedIn();
     _invalidateUserData();
-    ref.read(bypassBiometricGateProvider.notifier).enable();
   }
 
   Future<void> signUp(String email, String password) async {
     state = const AsyncLoading();
-    state = await AsyncValue.guard(() async {
+    try {
       await _clearLocalAuthSession();
       final response = await Supabase.instance.client.auth
           .signUp(email: email, password: password);
@@ -147,12 +133,14 @@ class AuthNotifier extends AsyncNotifier<void> {
         await _biometrics.saveSession(session);
         await _completeSignIn(session);
       }
-    });
+    } catch (e, st) {
+      state = AsyncError(e, st);
+    }
   }
 
   Future<void> signIn(String email, String password) async {
     state = const AsyncLoading();
-    state = await AsyncValue.guard(() async {
+    try {
       await _clearLocalAuthSession();
       final response = await Supabase.instance.client.auth
           .signInWithPassword(email: email, password: password);
@@ -162,22 +150,30 @@ class AuthNotifier extends AsyncNotifier<void> {
         await _biometrics.saveSession(session);
         await _completeSignIn(session);
       }
-    });
+    } catch (e, st) {
+      state = AsyncError(e, st);
+    }
   }
 
   /// Restore Supabase session after Face ID / Touch ID (local device auth).
   Future<void> signInWithBiometrics() async {
     state = const AsyncLoading();
-    state = await AsyncValue.guard(() async {
+    try {
       await _biometrics.restoreSession();
       final session = Supabase.instance.client.auth.currentSession;
       if (session == null) {
-        throw const AuthException(
-          'Could not restore your session. Sign in with your password.',
+        state = AsyncError(
+          const AuthException(
+            'Could not restore your session. Sign in with your password.',
+          ),
+          StackTrace.current,
         );
+        return;
       }
       await _completeSignIn(session);
-    });
+    } catch (e, st) {
+      state = AsyncError(e, st);
+    }
   }
 
   /// Local sign-out: clears the active session and cached data. Saves the
@@ -191,7 +187,6 @@ class AuthNotifier extends AsyncNotifier<void> {
     await _clearLocalAuthSession();
     _invalidateUserData();
     ref.read(locallySignedOutProvider.notifier).markSignedOut();
-    ref.read(bypassBiometricGateProvider.notifier).disable();
   }
 }
 

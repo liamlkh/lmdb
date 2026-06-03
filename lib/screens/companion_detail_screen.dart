@@ -12,6 +12,33 @@ import '../widgets/frosted_circle_button.dart';
 import '../widgets/log_list_tile.dart';
 import 'log_detail_screen.dart';
 
+Widget _detailHeaderMetaRow(String label, String value) {
+  return Row(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      Text(
+        label,
+        style: TextStyle(
+          color: Colors.white.withValues(alpha: 0.65),
+          fontSize: 9,
+          fontWeight: FontWeight.w700,
+          letterSpacing: 1.2,
+        ),
+      ),
+      const SizedBox(width: 6),
+      Text(
+        value,
+        style: TextStyle(
+          color: Colors.white.withValues(alpha: 0.9),
+          fontSize: 10,
+          fontWeight: FontWeight.w700,
+          letterSpacing: 0.8,
+        ),
+      ),
+    ],
+  );
+}
+
 class CompanionDetailScreen extends ConsumerStatefulWidget {
   const CompanionDetailScreen({super.key, required this.companion});
   final Companion companion;
@@ -201,7 +228,7 @@ class _CompanionDetailScreenState
                         overflow: TextOverflow.ellipsis,
                       ),
                     ),
-                    // Last together — bottom right
+                    // Last together + avg rating — bottom right
                     if (!_loading)
                       Builder(builder: (context) {
                         final last = _entries
@@ -211,33 +238,33 @@ class _CompanionDetailScreenState
                                 null,
                                 (a, b) =>
                                     a == null || b.isAfter(a) ? b : a);
-                        if (last == null) return const SizedBox.shrink();
+                        final avg = averageLogRating(
+                          _entries.map((e) => e.log),
+                        );
+                        if (last == null && avg == null) {
+                          return const SizedBox.shrink();
+                        }
                         return Positioned(
                           right: 16,
                           bottom: 14,
-                          child: Row(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.end,
+                            mainAxisSize: MainAxisSize.min,
                             children: [
-                              Text(
-                                'LAST TOGETHER',
-                                style: TextStyle(
-                                  color: Colors.white.withValues(alpha: 0.65),
-                                  fontSize: 9,
-                                  fontWeight: FontWeight.w700,
-                                  letterSpacing: 1.2,
+                              if (avg != null)
+                                _detailHeaderMetaRow(
+                                  'AVG RATING',
+                                  formatAverageRating(avg),
                                 ),
-                              ),
-                              const SizedBox(width: 6),
-                              Text(
-                                DateFormat('d MMM yyyy')
-                                    .format(last)
-                                    .toUpperCase(),
-                                style: TextStyle(
-                                  color: Colors.white.withValues(alpha: 0.9),
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.w700,
-                                  letterSpacing: 0.8,
+                              if (last != null && avg != null)
+                                const SizedBox(height: 4),
+                              if (last != null)
+                                _detailHeaderMetaRow(
+                                  'LAST TOGETHER',
+                                  DateFormat('d MMM yyyy')
+                                      .format(last)
+                                      .toUpperCase(),
                                 ),
-                              ),
                             ],
                           ),
                         );
@@ -319,12 +346,15 @@ class _CompanionDetailScreenState
                                 final e = _entries[i];
                                 return LogListTile(
                                   log: e.log,
+                                  mode: LogListTileMode.companionDetail,
                                   onTap: () async {
                                     await Navigator.push(
                                       context,
                                       MaterialPageRoute(
                                         builder: (_) => LogDetailScreen(
-                                            logId: e.log.id!),
+                                          logId: e.log.id!,
+                                          posterPath: e.log.posterPath,
+                                        ),
                                       ),
                                     );
                                     ref.invalidate(

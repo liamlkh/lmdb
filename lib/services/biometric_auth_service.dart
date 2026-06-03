@@ -44,8 +44,12 @@ class BiometricAuthService {
   bool _isInvalidRefreshTokenError(Object error) {
     if (error is! AuthException) return false;
     final message = error.message.toLowerCase();
+    // Covers expired/revoked tokens and server-side session deletion.
     return message.contains('invalid refreshtoken') ||
-        message.contains('invalid refresh token');
+        message.contains('invalid refresh token') ||
+        message.contains('session_not_found') ||
+        message.contains('session from session_id') ||
+        (error.statusCode == '403');
   }
 
   Future<void> _deleteStoredKeys() async {
@@ -226,7 +230,7 @@ class BiometricAuthService {
     if (!await canUseBiometrics()) return false;
     try {
       return await _localAuth.authenticate(
-        localizedReason: 'Unlock lmdb',
+        localizedReason: 'Unlock LMDb',
         options: const AuthenticationOptions(
           biometricOnly: false,
           stickyAuth: true,
@@ -253,12 +257,10 @@ class BiometricAuthService {
         _throwExpiredCredentials();
       }
       await saveSession(response.session!);
-    } on AuthException catch (error) {
-      if (_isInvalidRefreshTokenError(error)) {
-        await clearSavedSession();
-        _throwExpiredCredentials();
-      }
-      rethrow;
+    } on AuthException {
+      // Any auth error here means the token is no longer valid.
+      await clearSavedSession();
+      _throwExpiredCredentials();
     }
   }
 
@@ -289,12 +291,11 @@ class BiometricAuthService {
         _throwExpiredCredentials();
       }
       await saveSession(response.session!);
-    } on AuthException catch (error) {
-      if (_isInvalidRefreshTokenError(error)) {
-        await clearSavedSession();
-        _throwExpiredCredentials();
-      }
-      rethrow;
+    } on AuthException {
+      // Any auth error (expired, revoked, session_not_found, etc.) means
+      // the saved session is no longer valid — clear it and ask for password.
+      await clearSavedSession();
+      _throwExpiredCredentials();
     }
   }
 
