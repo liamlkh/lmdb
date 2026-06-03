@@ -1054,19 +1054,16 @@ class _DetailMapViewState extends State<_DetailMapView> {
   static const _zoom = 16.5;
 
   // Resolved once at init — never updated on parent rebuilds so the
-  // GoogleMap widget's mapId/style props stay constant and the cloud
-  // style is not inadvertently cleared by Flutter's diff algorithm.
+  // GoogleMap widget's mapId stays constant so the cloud style is not
+  // inadvertently cleared by Flutter's diff algorithm.
   late final String? _mapId;
-  late final String? _style;
 
   BitmapDescriptor? _markerIcon;
 
   @override
   void initState() {
     super.initState();
-    final config = LocationMapStyleConfig.resolve();
-    _mapId = config.mapId;
-    _style = config.style;
+    _mapId = LocationMapStyleConfig.resolve().mapId;
     WidgetsBinding.instance.addPostFrameCallback((_) => _loadMarker());
   }
 
@@ -1084,7 +1081,6 @@ class _DetailMapViewState extends State<_DetailMapView> {
     return GoogleMap(
       initialCameraPosition: CameraPosition(target: target, zoom: _zoom),
       mapId: _mapId,
-      style: _style,
       mapType: MapType.normal,
       scrollGesturesEnabled: false,
       zoomGesturesEnabled: false,

@@ -62,10 +62,6 @@ class PlacesService {
 
   bool get isConfigured => _apiKey != null;
 
-  /// `GOOGLE_MAP_STYLE=cloud` uses [googleMapId]; otherwise embedded dark JSON.
-  bool get useCloudMapStyle =>
-      dotenv.maybeGet('GOOGLE_MAP_STYLE')?.trim().toLowerCase() == 'cloud';
-
   /// Cloud Console map ID for the current platform (linked to your map style).
   ///
   /// Map IDs are per-platform in Google Cloud — use [GOOGLE_MAP_ID_IOS] /

@@ -374,17 +374,15 @@ class LocationsMapPanelState extends ConsumerState<LocationsMapPanel> {
     );
 
     final mapStyle = LocationMapStyleConfig.resolve();
-    if (PlacesService.instance.useCloudMapStyle && mapStyle.mapId == null) {
+    if (mapStyle.mapId == null) {
       return const _MapPanelPlaceholder(
         icon: Icons.map_outlined,
         message:
-            'GOOGLE_MAP_STYLE=cloud needs GOOGLE_MAP_ID_IOS or GOOGLE_MAP_ID in .env',
+            'Set GOOGLE_MAP_ID_IOS or GOOGLE_MAP_ID_ANDROID (or GOOGLE_MAP_ID) in .env',
       );
     }
 
-    final mapLayerKey = mapStyle.mapId != null
-        ? 'locations-map-cloud-${mapStyle.mapId}'
-        : 'locations-map-embedded-dark';
+    final mapLayerKey = 'locations-map-${mapStyle.mapId}';
 
     return Stack(
       fit: StackFit.expand,
@@ -395,7 +393,6 @@ class LocationsMapPanelState extends ConsumerState<LocationsMapPanel> {
           headerPadding: widget.headerPadding,
           markers: _markers,
           mapId: mapStyle.mapId,
-          style: mapStyle.style,
           onMapCreated: _onMapCreated,
           onCameraMoveStarted: _onCameraMoveStarted,
         ),
@@ -430,7 +427,6 @@ class _LocationsMapLayer extends StatefulWidget {
     required this.markers,
     required this.onMapCreated,
     this.mapId,
-    this.style,
     this.onCameraMoveStarted,
   });
 
@@ -439,7 +435,6 @@ class _LocationsMapLayer extends StatefulWidget {
   final Set<Marker> markers;
   final ValueChanged<GoogleMapController> onMapCreated;
   final String? mapId;
-  final String? style;
   final VoidCallback? onCameraMoveStarted;
 
   @override
@@ -456,7 +451,6 @@ class _LocationsMapLayerState extends State<_LocationsMapLayer> {
       padding: EdgeInsets.only(top: widget.headerPadding + 4),
       markers: widget.markers,
       mapId: widget.mapId,
-      style: widget.style,
       myLocationButtonEnabled: false,
       zoomControlsEnabled: false,
       compassEnabled: false,
